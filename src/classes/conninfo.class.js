@@ -16,7 +16,7 @@ class Conninfo {
 
         this.current = document.querySelector("#mod_conninfo_innercontainer > h1 > i");
         this.total = document.querySelector("#mod_conninfo_innercontainer > h2 > i");
-        this._pb = require("pretty-bytes");
+        this._pb = require("pretty-bytes").default;
 
         // Init Smoothie
         let TimeSeries = require("smoothie").TimeSeries;
@@ -72,6 +72,7 @@ class Conninfo {
         } else {
             document.querySelector("div#mod_conninfo").setAttribute("class", "");
             window.si.networkStats(window.mods.netstat.iface).then(data => {
+                if (!data[0]) return;
 
                 let max0 = this.series[0].maxValue;
                 let max1 = -this.series[1].minValue;

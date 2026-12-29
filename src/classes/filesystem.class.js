@@ -309,7 +309,7 @@ class FilesystemDisplay {
                 let hidden = e.hidden ? " hidden" : "";
 
                 let cmdPrefix = `if (window.keyboard.container.dataset.isCtrlOn == "true") {
-                                electron.shell.openPath(fsDisp.cwd[${blockIndex}].path);
+                                appCommand('openPath', fsDisp.cwd[${blockIndex}].path);
                                 electronWin.minimize();
                             } else if (window.keyboard.container.dataset.isShiftOn == "true") {
                                 window.term[window.currentTerm].write("\\""+fsDisp.cwd[${blockIndex}].path+"\\"");
@@ -542,7 +542,7 @@ class FilesystemDisplay {
         // See #365
         // ...except if we're hot-reloading, in which case this can mess up the rendering
         // See #392
-        if (window.performance.navigation.type === 0) {
+        if (performance.getEntriesByType("navigation")[0].type !== "reload") {
             this.readFS(window.term[window.currentTerm].cwd || window.settings.cwd);
         }
 

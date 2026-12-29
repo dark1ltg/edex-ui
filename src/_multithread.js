@@ -1,75 +1,118 @@
 const cluster = require("cluster");
 
-if (cluster.isMaster) {
+// Only the calls used by the frontend are exposed
+const allowedCalls = new Set([
+    "battery", "blockDevices", "chassis", "cpu", "cpuCurrentLoad", "cpuTemperature",
+    "fsSize", "mem", "networkConnections", "networkInterfaces", "networkStats", "processes", "system"
+]);
+
+// Reads established IPv4 connections from /proc when neither netstat nor ss is usable
+function procConnections() {
+    const fs = require("fs");
+    let lines;
+    try {
+        lines = fs.readFileSync("/proc/net/tcp", "utf8").trim().split("\n").slice(1);
+    } catch (e) {
+        return [];
+    }
+    return lines.map(line => line.trim().split(/\s+/)).filter(cols => cols[3] === "01").map(cols => {
+        const hex = cols[2].split(":")[0];
+        const bytes = hex.match(/../g).map(b => parseInt(b, 16));
+        if (require("os").endianness() === "LE") bytes.reverse();
+        return {peerAddress: bytes.join("."), state: "ESTABLISHED"};
+    });
+}
+
+async function run(si, type, args) {
+    if (type === "networkConnections") {
+        let conns = await si.networkConnections();
+        if (conns.length === 0 && process.platform === "linux") return procConnections();
+        return conns.filter(c => c.state === "ESTABLISHED").map(({peerAddress, state}) => ({peerAddress, state}));
+    }
+    if (type === "processes") {
+        let data = await si.processes();
+        return {
+            all: data.all,
+            list: data.list.map(({pid, name, user, cpu, mem, state, started}) => ({pid, name, user, cpu, mem, state, started}))
+        };
+    }
+    return si[type](...args);
+}
+
+if (cluster.isPrimary) {
     const electron = require("electron");
     const ipc = electron.ipcMain;
     const signale = require("signale");
-    // Also, leave a core available for the renderer process
-    const osCPUs = require("os").cpus().length - 1;
-    // See #904
-    const numCPUs = (osCPUs > 7) ? 7 : osCPUs;
 
-    const si = require("systeminformation");
+    // A single worker keeps blocking calls off the main process and keeps
+    // rate-based readings (CPU load, network throughput) consistent.
+    let worker = null;
+    let queue = {};
+    let nextKey = 0;
+    let quitting = false;
+    let fallbackSi = null;
 
-    cluster.setupMaster({
-        exec: require("path").join(__dirname, "_multithread.js")
-    });
+    const reply = (sender, id, res) => {
+        if (!sender.isDestroyed()) sender.send("systeminformation-reply-"+id, res);
+    };
 
-    let workers = [];
-    cluster.on("fork", worker => {
-        workers.push(worker.id);
-    });
+    const runLocally = (sender, type, id, args) => {
+        fallbackSi = fallbackSi || require("systeminformation");
+        run(fallbackSi, type, args).then(res => reply(sender, id, res)).catch(e => {
+            signale.warn(`systeminformation ${type} failed: ${e}`);
+        });
+    };
 
-    for (let i = 0; i < numCPUs; i++) {
-        cluster.fork();
+    if (require("os").cpus().length > 1) {
+        cluster.setupPrimary({
+            exec: require("path").join(__dirname, "_multithread.js"),
+            args: []
+        });
+
+        const spawnWorker = () => {
+            worker = cluster.fork();
+            worker.on("message", msg => {
+                const job = queue[msg.id];
+                if (!job) return;
+                delete queue[msg.id];
+                if (msg.error) {
+                    signale.warn(`systeminformation ${job.type} failed: ${msg.error}`);
+                } else {
+                    reply(job.sender, job.id, msg.res);
+                }
+            });
+            worker.on("exit", () => {
+                worker = null;
+                if (quitting) return;
+                signale.warn("System information worker exited, falling back to the main process");
+                Object.values(queue).forEach(job => runLocally(job.sender, job.type, job.id, job.args));
+                queue = {};
+            });
+        };
+        spawnWorker();
+
+        electron.app.on("will-quit", () => {
+            quitting = true;
+            if (worker) worker.kill();
+        });
     }
 
     signale.success("Multithreaded controller ready");
 
-    var lastID = 0;
-
-    function dispatch(type, id, arg) {
-        let selectedID = lastID+1;
-        if (selectedID > numCPUs-1) selectedID = 0;
-
-        cluster.workers[workers[selectedID]].send(JSON.stringify({
-            id,
-            type,
-            arg
-        }));
-
-        lastID = selectedID;
-    }
-
-    var queue = {};
     ipc.on("systeminformation-call", (e, type, id, ...args) => {
-        if (!si[type]) {
+        if (!allowedCalls.has(type)) {
             signale.warn("Illegal request for systeminformation");
             return;
         }
 
-        if (args.length > 1 || workers.length <= 0) {
-            si[type](...args).then(res => {
-                if (e.sender) {
-                    e.sender.send("systeminformation-reply-"+id, res);
-                }
-            });
-        } else {
-            queue[id] = e.sender;
-            dispatch(type, id, args[0]);
+        if (!worker) {
+            runLocally(e.sender, type, id, args);
+            return;
         }
-    });
-
-    cluster.on("message", (worker, msg) => {
-        msg = JSON.parse(msg);
-        try {
-            if (!queue[msg.id].isDestroyed()) {
-                queue[msg.id].send("systeminformation-reply-"+msg.id, msg.res);
-                delete queue[msg.id];
-            }
-        } catch(e) {
-            // Window has been closed, ignore.
-        }
+        // IDs restart when the frontend reloads, so key jobs uniquely here
+        const key = nextKey++;
+        queue[key] = {sender: e.sender, type, id, args};
+        worker.send({id: key, type, args});
     });
 } else if (cluster.isWorker) {
     const signale = require("signale");
@@ -77,13 +120,12 @@ if (cluster.isMaster) {
 
     signale.info("Multithread worker started at "+process.pid);
 
+    process.on("disconnect", () => process.exit(0));
     process.on("message", msg => {
-        msg = JSON.parse(msg);
-        si[msg.type](msg.arg).then(res => {
-            process.send(JSON.stringify({
-                id: msg.id,
-                res
-            }));
+        run(si, msg.type, msg.args).then(res => {
+            if (process.connected) process.send({id: msg.id, res});
+        }).catch(e => {
+            if (process.connected) process.send({id: msg.id, error: String(e)});
         });
     });
 }

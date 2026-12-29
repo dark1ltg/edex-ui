@@ -47,19 +47,21 @@ class Netstat {
         };
         let geolite2 = require("geolite2-redist");
         let maxmind = require("maxmind");
-        geolite2.downloadDbs(require("path").join(require("@electron/remote").app.getPath("userData"), "geoIPcache")).then(() => {
-           geolite2.open('GeoLite2-City', path => {
-                return maxmind.open(path);
-            }).catch(e => {throw e}).then(lookup => {
-                this.geoLookup = lookup;
-                this.lastconn.finished = true;
-            });
+        let cacheDir = require("path").join(settingsDir, "geoIPcache");
+        geolite2.open('GeoLite2-City', dbPath => maxmind.open(dbPath), cacheDir).then(lookup => {
+            this.geoLookup = lookup;
+        }).catch(e => {
+            // Still resolve the public IP when the database is unavailable
+            ipc.send("log", "warn", `NetStat: Could not load GeoIP database: ${e}`);
+        }).finally(() => {
+            this.lastconn.finished = true;
         });
     }
     updateInfo() {
         window.si.networkInterfaces().then(async data => {
             let offline = false;
 
+            if (!data.length) return false;
             let net = data[0];
             let netID = 0;
 
@@ -115,7 +117,7 @@ class Netstat {
                                 let data = JSON.parse(rawData);
                                 this.ipinfo = {
                                     ip: data.ip,
-                                    geo: this.geoLookup.get(data.ip).location
+                                    geo: (this.geoLookup.get(data.ip) || {}).location
                                 };
 
                                 let ip = this.ipinfo.ip;

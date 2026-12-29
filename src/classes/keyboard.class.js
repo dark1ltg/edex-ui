@@ -83,7 +83,7 @@ class Keyboard {
                 // Arrow and other icons
                 let icon = null;
                 if (keyObj.name.startsWith("ESCAPED|-- ICON: ")) {
-                    keyObj.name = keyObj.name.substr(17);
+                    keyObj.name = keyObj.name.slice(17);
                     switch(keyObj.name) {
                         case "ARROW_UP":
                             icon = `<svg viewBox="0 0 24.00 24.00"><path fill-opacity="1" d="m12.00004 7.99999 4.99996 5h-2.99996v4.00001h-4v-4.00001h-3z"/><path stroke-linejoin="round" fill-opacity="0.65" d="m4 3h16c1.1046 0 1-0.10457 1 1v16c0 1.1046 0.1046 1-1 1h-16c-1.10457 0-1 0.1046-1-1v-16c0-1.10457-0.10457-1 1-1zm0 1v16h16v-16z"/></svg>`;
@@ -159,7 +159,7 @@ class Keyboard {
                 } else {
                     key.onmousedown = e => {
                         if (/^ESCAPED\|-- (CTRL|SHIFT|ALT){1}.*/.test(key.dataset.cmd)) {
-                            let cmd = key.dataset.cmd.substr(11);
+                            let cmd = key.dataset.cmd.slice(11);
                             if (cmd.startsWith("CTRL")) {
                                 this.container.dataset.isCtrlOn = "true";
                             }
@@ -186,7 +186,7 @@ class Keyboard {
                     };
                     key.onmouseup = e => {
                         if (/^ESCAPED\|-- (CTRL|SHIFT|ALT){1}.*/.test(key.dataset.cmd)) {
-                            let cmd = key.dataset.cmd.substr(11);
+                            let cmd = key.dataset.cmd.slice(11);
                             if (cmd.startsWith("CTRL")) {
                                 this.container.dataset.isCtrlOn = "false";
                             }
@@ -458,7 +458,7 @@ class Keyboard {
 
         // Escaped commands
         if (cmd.startsWith("ESCAPED|-- ")) {
-            cmd = cmd.substr(11);
+            cmd = cmd.slice(11);
             switch(cmd) {
                 case "CAPSLCK: ON":
                     this.container.dataset.isCapsLckOn = "true";

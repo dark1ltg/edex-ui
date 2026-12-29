@@ -88,7 +88,7 @@ class LocationGlobe {
                 } catch {
                     // do nothing
                 }
-                let geo = (data !== null ? data.location : {});
+                let geo = (data && data.location) || {};
                 if (geo.latitude && geo.longitude) {
                     const lat = Number(geo.latitude);
                     const lon = Number(geo.longitude);
@@ -141,7 +141,7 @@ class LocationGlobe {
     }
     addTemporaryConnectedMarker(ip) {
         let data = window.mods.netstat.geoLookup.get(ip);
-        let geo = (data !== null ? data.location : {});
+        let geo = (data && data.location) || {};
         if (geo.latitude && geo.longitude) {
             const lat = Number(geo.latitude);
             const lon = Number(geo.longitude);
@@ -214,7 +214,7 @@ class LocationGlobe {
         window.si.networkConnections().then(conns => {
             let newconns = [];
             conns.forEach(conn => {
-                let ip = conn.peeraddress;
+                let ip = conn.peerAddress;
                 let state = conn.state;
                 if (state === "ESTABLISHED" && ip !== "0.0.0.0" && ip !== "127.0.0.1" && ip !== "::") {
                     newconns.push(ip);

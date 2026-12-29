@@ -1,12 +1,9 @@
 class DocReader {
     constructor(opts) {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = './node_modules/pdfjs-dist/build/pdf.worker.js';
         const modalElementId = "modal_" + opts.modalId;
         const path = opts.path;
         const scale = 1;
         const canvas = document.getElementById(modalElementId).querySelector(".pdf_canvas");
-        const context = canvas.getContext('2d');
-        const loadingTask = pdfjsLib.getDocument(path);
         let pdfDoc = null,
             pageNum = 1,
             pageRendering = false,
@@ -15,25 +12,24 @@ class DocReader {
 
         this.renderPage = (num) => {
             pageRendering = true;
-            loadingTask.promise.then(function (pdf) {
-                pdfDoc.getPage(num).then(function (page) {
+            pdfDoc.getPage(num).then((page) => {
                     const viewport = page.getViewport({ scale: scale });
                     canvas.height = viewport.height;
                     canvas.width = viewport.width;
 
                     const renderContext = {
-                        canvasContext: context,
+                        canvas: canvas,
                         viewport: viewport,
                     };
                     const renderTask = page.render(renderContext);
-                    renderTask.promise.then(function () {
+                    renderTask.promise.then(() => {
                         pageRendering = false;
                         if (pageNumPending !== null) {
-                            renderPage(pageNumPending);
+                            let next = pageNumPending;
                             pageNumPending = null;
+                            this.renderPage(next);
                         }
                     });
-                });
             });
             document.getElementById(modalElementId).querySelector(".page_num").textContent = num;
         }
@@ -83,10 +79,24 @@ class DocReader {
         document.getElementById(modalElementId).querySelector(".zoom_in").addEventListener('click', this.zoomIn);
         document.getElementById(modalElementId).querySelector(".zoom_out").addEventListener('click', this.zoomOut);
 
-        pdfjsLib.getDocument(path).promise.then((pdfDoc_) => {
+        // pdf.js is an ES module and is only loaded when a PDF is opened
+        const pdfjsUrl = file => require("url").pathToFileURL(require("path").join(__dirname, "node_modules/pdfjs-dist", file)).href;
+        Promise.all([import(pdfjsUrl("build/pdf.min.mjs")), require("fs").promises.readFile(path)]).then(([pdfjsLib, data]) => {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsUrl("build/pdf.worker.min.mjs");
+            return pdfjsLib.getDocument({
+                data: new Uint8Array(data),
+                cMapUrl: pdfjsUrl("cmaps/"),
+                standardFontDataUrl: pdfjsUrl("standard_fonts/"),
+                wasmUrl: pdfjsUrl("wasm/"),
+                iccUrl: pdfjsUrl("iccs/")
+            }).promise;
+        }).then((pdfDoc_) => {
             pdfDoc = pdfDoc_;
             document.getElementById(modalElementId).querySelector(".page_count").textContent = pdfDoc.numPages;
             this.renderPage(pageNum);
+        }).catch(err => {
+            console.error(err);
+            canvas.replaceWith(document.createTextNode("Failed to load PDF: "+err.message));
         });
     }
 }

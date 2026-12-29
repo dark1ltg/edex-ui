@@ -117,9 +117,10 @@ class Sysinfo {
         document.querySelector("#mod_sysinfo > div:nth-child(2) > h2").innerHTML = uptime.days + '<span style="opacity:0.5;">d</span>' + uptime.hours + '<span style="opacity:0.5;">:</span>' + uptime.minutes;
     }
     updateBattery() {
-        window.si.battery().then(bat => {
+        window.si.battery().then(batteries => {
+            let bat = batteries[0];
             let indicator = document.querySelector("#mod_sysinfo > div:last-child > h2");
-            if (bat.hasBattery) {
+            if (bat) {
                 if (bat.isCharging) {
                     indicator.innerHTML = "CHARGE";
                 } else if (bat.acConnected) {

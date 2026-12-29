@@ -3,11 +3,12 @@ class Terminal {
         if (opts.role === "client") {
             if (!opts.parentId) throw "Missing options";
 
-            this.xTerm = require("xterm").Terminal;
-            const {AttachAddon} = require("xterm-addon-attach");
-            const {FitAddon} = require("xterm-addon-fit");
-            const {LigaturesAddon} = require("xterm-addon-ligatures");
-            const {WebglAddon} = require("xterm-addon-webgl");
+            this.xTerm = require("@xterm/xterm").Terminal;
+            const {AttachAddon} = require("@xterm/addon-attach");
+            const {FitAddon} = require("@xterm/addon-fit");
+            // The 0.10.0 release ships only the ES module build
+            const {LigaturesAddon} = require("@xterm/addon-ligatures/lib/addon-ligatures.mjs");
+            const {WebglAddon} = require("@xterm/addon-webgl");
             this.Ipc = require("electron").ipcRenderer;
 
             this.port = opts.port || 3000;
@@ -72,7 +73,7 @@ class Terminal {
                 });
             }
 
-            let color = require("color");
+            let color = require("color").default;
             let colorify;
             if (doCustomFilter) {
                 colorify = (base, target) => {
@@ -110,13 +111,14 @@ class Terminal {
                 letterSpacing: window.theme.terminal.letterSpacing || 0,
                 lineHeight: window.theme.terminal.lineHeight || 1,
                 scrollback: 1500,
-                bellStyle: "none",
+                allowProposedApi: true, // Required by the ligatures addon
                 theme: {
                     foreground: window.theme.terminal.foreground,
                     background: window.theme.terminal.background,
                     cursor: window.theme.terminal.cursor,
                     cursorAccent: window.theme.terminal.cursorAccent,
-                    selection: window.theme.terminal.selection,
+                    selectionBackground: window.theme.terminal.selection,
+                    selectionInactiveBackground: window.theme.terminal.selection,
                     black: window.theme.colors.black || colorify("#2e3436", themeColor),
                     red: window.theme.colors.red || colorify("#cc0000", themeColor),
                     green: window.theme.colors.green || colorify("#4e9a06", themeColor),
@@ -137,10 +139,18 @@ class Terminal {
             });
             let fitAddon = new FitAddon();
             this.term.loadAddon(fitAddon);
-            this.term.open(document.getElementById(opts.parentId));
-            this.term.loadAddon(new WebglAddon());
+            let parent = document.getElementById(opts.parentId);
+            this.term.open(parent);
             let ligaturesAddon = new LigaturesAddon();
             this.term.loadAddon(ligaturesAddon);
+            try {
+                let webglAddon = new WebglAddon();
+                // Disposing the addon falls back to the DOM renderer
+                webglAddon.onContextLoss(() => webglAddon.dispose());
+                this.term.loadAddon(webglAddon);
+            } catch (e) {
+                console.warn("WebGL renderer unavailable, using DOM renderer:", e);
+            }
             this.term.attachCustomKeyEventHandler(e => {
                 window.keyboard.keydownHandler(e);
                 return true;
@@ -150,6 +160,7 @@ class Terminal {
             this.term.focus();
 
             this.Ipc.send("terminal_channel-"+this.port, "Renderer startup");
+            this.Ipc.removeAllListeners("terminal_channel-"+this.port);
             this.Ipc.on("terminal_channel-"+this.port, (e, ...args) => {
                 switch(args[0]) {
                     case "New cwd":
@@ -176,7 +187,7 @@ class Terminal {
             let sockHost = opts.host || "127.0.0.1";
             let sockPort = this.port;
 
-            this.socket = new WebSocket("ws://"+sockHost+":"+sockPort);
+            this.socket = new WebSocket("ws://"+sockHost+":"+sockPort, opts.token);
             this.socket.onopen = () => {
                 let attachAddon = new AttachAddon(this.socket);
                 this.term.loadAddon(attachAddon);
@@ -213,7 +224,6 @@ class Terminal {
                 }
             });
 
-            let parent = document.getElementById(opts.parentId);
             parent.addEventListener("wheel", e => {
                 this.term.scrollLines(Math.round(e.deltaY/10));
             });
@@ -230,13 +240,13 @@ class Terminal {
                 }
             });
             parent.addEventListener("touchend", e => {
-                this._lastTouch = null;
+                this._lastTouchY = null;
             });
             parent.addEventListener("touchcancel", e => {
-                this._lastTouch = null;
+                this._lastTouchY = null;
             });
 
-            document.querySelector(".xterm-helper-textarea").addEventListener("keydown", e => {
+            this.term.textarea.addEventListener("keydown", e => {
                 if (e.key === "F11" && window.settings.allowWindowed) {
                     e.preventDefault();
                     window.toggleFullScreen();
@@ -245,7 +255,9 @@ class Terminal {
 
             this.fit = () => {
                 this.lastRefit = Date.now();
-                let {cols, rows} = fitAddon.proposeDimensions();
+                let dims = fitAddon.proposeDimensions();
+                if (!dims) return;
+                let {cols, rows} = dims;
 
                 // Apply custom fixes based on screen ratio, see #302
                 let w = screen.width;
@@ -288,12 +300,12 @@ class Terminal {
             this.clipboard = {
                 copy: () => {
                     if (!this.term.hasSelection()) return false;
-                    document.execCommand("copy");
+                    appCommand("writeClipboard", this.term.getSelection());
                     this.term.clearSelection();
                     this.clipboard.didCopy = true;
                 },
-                paste: () => {
-                    this.write(remote.clipboard.readText());
+                paste: async () => {
+                    this.term.paste(await appCommand("readClipboard"));
                     this.clipboard.didCopy = false;
                 },
                 didCopy: false
@@ -302,22 +314,23 @@ class Terminal {
         } else if (opts.role === "server") {
 
             this.Pty = require("node-pty");
-            this.Websocket = require("ws").Server;
+            this.Websocket = require("ws").WebSocketServer;
             this.Ipc = require("electron").ipcMain;
 
             this.renderer = null;
             this.port = opts.port || 3000;
+            this.token = require("crypto").randomBytes(24).toString("hex");
 
             this._closed = false;
             this.onclosed = () => {};
             this.onopened = () => {};
-            this.onresize = () => {};
+            this.onresized = () => {};
             this.ondisconnected = () => {};
 
             this._disableCWDtracking = false;
             this._getTtyCWD = tty => {
                 return new Promise((resolve, reject) => {
-                    let pid = tty._pid;
+                    let pid = tty.pid;
                     switch(require("os").type()) {
                         case "Linux":
                             require("fs").readlink(`/proc/${pid}/cwd`, (e, cwd) => {
@@ -344,11 +357,14 @@ class Terminal {
             };
             this._getTtyProcess = tty => {
                 return new Promise((resolve, reject) => {
-                    let pid = tty._pid;
+                    let pid = tty.pid;
                     switch(require("os").type()) {
                         case "Linux":
                         case "Darwin":
-                            require("child_process").exec(`ps -o comm --no-headers --sort=+pid -g ${pid} | tail -1`, (e, proc) => {
+                            let psCmd = (process.platform === "darwin")
+                                ? `ps -o comm= -g ${pid} | tail -1 | awk -F/ '{print $NF}'`
+                                : `ps -o comm --no-headers --sort=+pid -g ${pid} | tail -1`;
+                            require("child_process").exec(psCmd, (e, proc) => {
                                 if (e !== null) {
                                     reject(e);
                                 } else {
@@ -406,7 +422,13 @@ class Terminal {
                 }
             }, 1000);
 
-            this.tty = this.Pty.spawn(opts.shell || "bash", (opts.params.length > 0 ? opts.params : (process.platform === "win32" ? [] : ["--login"])), {
+            let params = opts.params.length > 0 ? opts.params : (process.platform === "win32" ? [] : ["--login"]);
+            // node-pty only accepts an array of arguments on Unix
+            if (typeof params === "string" && process.platform !== "win32") {
+                params = (params.match(/"[^"]*"|'[^']*'|\S+/g) || []).map(arg => arg.replace(/^(["'])(.*)\1$/, "$2"));
+            }
+
+            this.tty = this.Pty.spawn(opts.shell || "bash", params, {
                 name: opts.env.TERM || "xterm-256color",
                 cols: 80,
                 rows: 24,
@@ -414,22 +436,25 @@ class Terminal {
                 env: opts.env || process.env
             });
 
-            this.tty.onExit((code, signal) => {
+            this.tty.onExit(({exitCode: code, signal}) => {
                 this._closed = true;
+                clearInterval(this._tick);
                 this.onclosed(code, signal);
             });
 
             this.wss = new this.Websocket({
-                port: this.port,
+                host: "127.0.0.1",
+                port: Number(this.port),
                 clientTracking: true,
                 verifyClient: info => {
-                    if (this.wss.clients.length >= 1) {
+                    if (info.req.headers["sec-websocket-protocol"] !== this.token || this.wss.clients.size >= 1) {
                         return false;
                     } else {
                         return true;
                     }
                 }
             });
+            this.Ipc.removeAllListeners("terminal_channel-"+this.port);
             this.Ipc.on("terminal_channel-"+this.port, (e, ...args) => {
                 switch(args[0]) {
                     case "Renderer startup":
@@ -456,14 +481,16 @@ class Terminal {
                 }
             });
             this.wss.on("connection", ws => {
-                this.onopened(this.tty._pid);
+                this.onopened(this.tty.pid);
+                ws.on("error", () => {});
                 ws.on("close", (code, reason) => {
+                    dataListener.dispose();
                     this.ondisconnected(code, reason);
                 });
                 ws.on("message", msg => {
-                    this.tty.write(msg);
+                    if (!this._closed) this.tty.write(msg.toString());
                 });
-                this.tty.onData(data => {
+                let dataListener = this.tty.onData(data => {
                     this._nextTickUpdateTtyCWD = true;
                     this._nextTickUpdateProcess = true;
                     try {
@@ -474,8 +501,14 @@ class Terminal {
                 });
             });
 
+            this.closeServer = () => {
+                this.wss.clients.forEach(client => client.close());
+                this.wss.close();
+            };
+
             this.close = () => {
-                this.tty.kill();
+                clearInterval(this._tick);
+                if (!this._closed) this.tty.kill();
                 this._closed = true;
             };
         } else {

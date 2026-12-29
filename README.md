@@ -1,20 +1,9 @@
 <p align="center">
   <br>
   <img alt="Logo" src="media/logo.png">
-  <br><br>
-  <a href="https://lgtm.com/projects/g/GitSquared/edex-ui/context:javascript"><img alt="undefined" src="https://img.shields.io/lgtm/grade/javascript/g/GitSquared/edex-ui.svg?logo=lgtm&logoWidth=18"/></a>
   <br>
-  <a href="https://github.com/GitSquared/edex-ui/releases/latest"><img alt="undefined" src="https://img.shields.io/github/release/GitSquared/edex-ui.svg?style=popout"></a>
-  <a href="#featured-in"><img alt="undefined" src="https://img.shields.io/github/downloads/GitSquared/edex-ui/total.svg?style=popout"></a>
-  <a href="https://github.com/GitSquared/edex-ui/blob/master/LICENSE"><img alt="undefined" src="https://img.shields.io/github/license/GitSquared/edex-ui.svg?style=popout"></a>
-  <br>
-  <a href="https://github.com/GitSquared/edex-ui/releases/download/v2.2.8/eDEX-UI-Windows.exe" target="_blank"><img alt="undefined" src="https://badgen.net/badge/Download/Windows/?color=blue&icon=windows&label"></a>
-  <a href="https://github.com/GitSquared/edex-ui/releases/download/v2.2.8/eDEX-UI-macOS.dmg" target="_blank"><img alt="undefined" src="https://badgen.net/badge/Download/macOS/?color=grey&icon=apple&label"></a>
-  <a href="https://github.com/GitSquared/edex-ui/releases/download/v2.2.8/eDEX-UI-Linux-x86_64.AppImage" target="_blank"><img alt="undefined" src="https://badgen.net/badge/Download/Linux64/?color=orange&icon=terminal&label"></a>
-  <a href="https://github.com/GitSquared/edex-ui/releases/download/v2.2.8/eDEX-UI-Linux-arm64-AppImage" target="_blank"><img alt="undefined" src="https://badgen.net/badge/Download/LinuxArm64/?color=orange&icon=terminal&label"></a>
-  <a href="https://aur.archlinux.org/packages/edex-ui" target="_blank"><img alt="undefined" src="https://badgen.net/badge/AUR/Package/cyan"></a>
-  <br>
-  <a href="https://github.com/GitSquared/edex-ui/releases/tag/v2.2.8"><strong><i>(Project archived oct. 18th 2021)</i></strong></a>
+  <a href="https://github.com/dark1ltg/edex-ui/releases/latest"><img alt="undefined" src="https://img.shields.io/github/release/dark1ltg/edex-ui.svg?style=popout"></a>
+  <a href="LICENSE"><img alt="undefined" src="https://img.shields.io/badge/License-GPL%20v3-blue.svg?style=popout"></a>
   <br><br><br>
 </p>
 
@@ -40,6 +29,10 @@ It might or might not be a joke taken too seriously.
 <p align="center">
   <em>Jump to: <br><a href="#features">Features</a> — <a href="#screenshots">Screenshots</a> — <a href="#qa">Questions & Answers</a> — <strong><a href="#how-do-i-get-it">Download</a></strong> — <a href="#featured-in">Featured In</a> — <a href="#useful-commands-for-the-nerds">Contributor Instructions</a> — <a href="#credits">Credits</a></em>
 </p>
+
+## About this fork
+
+This is an unofficial fork of [GitSquared/edex-ui](https://github.com/GitSquared/edex-ui), which was archived in October 2021. Version 2.3 updates it to run on current Electron, xterm.js, node-pty and systeminformation releases while keeping the original interface and features.
 
 ## Sponsor
 
@@ -76,20 +69,20 @@ _Editing eDEX-UI source code with `nvim` on eDEX-UI 2.2 with the custom [`horizo
 
 ## Q&A
 #### How do I get it?
-Click on the little badges under the eDEX logo at the top of this page, or go to the [Releases](https://github.com/GitSquared/edex-ui/releases) tab, or download it through [one of the available repositories](https://repology.org/project/edex-ui/versions) (Homebrew, AUR...).
+Check the [Releases](https://github.com/dark1ltg/edex-ui/releases) tab, or [build it from source](#useful-commands-for-the-nerds).
 
 Public release binaries are unsigned ([why](https://gaby.dev/posts/code-signing)). On Linux, you will need to `chmod +x` the AppImage file in order to run it.
 #### I have a problem!
-Search through the [Issues](https://github.com/GitSquared/edex-ui/issues) to see if yours has already been reported. If you're confident it hasn't been reported yet, feel free to open up a new one. If you see your issue and it's been closed, it probably means that the fix for it will ship in the next version, and you'll have to wait a bit.
+Search through the [Issues](https://github.com/dark1ltg/edex-ui/issues) of this fork and the [original issues](https://github.com/GitSquared/edex-ui/issues) to see if yours has already been reported.
 #### Can you disable the keyboard/the filesystem display?
 You can't disable them (yet) but you can hide them. See the `tron-notype` theme.
 #### Why is the file browser saying that "Tracking Failed"? (Windows only)
 On Linux and macOS, eDEX tracks where you're going in your terminal tab to display the content of the current folder on-screen.
 Sadly, this is technically impossible to do on Windows right now, so the file browser reverts back to a "detached" mode. You can still use it to browse files & directories and click on files to input their path in the terminal.
 #### Can this run on a Raspberry Pi / ARM device?
-We provide prebuilt arm64 builds. For other platforms, see [this issue comment](https://github.com/GitSquared/edex-ui/issues/313#issuecomment-443465345), and the thread on issue [#818](https://github.com/GitSquared/edex-ui/issues/818).
+arm64 Linux builds are supported. Current Electron versions no longer support 32-bit ARM.
 #### Is this repo actively maintained?
-No, after a 3 years run, this project has been archived. See the [announcement](https://github.com/GitSquared/edex-ui/releases/tag/v2.2.8).
+The original project was archived after a 3 years run. See the [announcement](https://github.com/GitSquared/edex-ui/releases/tag/v2.2.8). This fork updates it for current systems.
 #### How did you make this?
 Glad you're interested! See [#272](https://github.com/GitSquared/edex-ui/issues/272).
 #### This is so cool.
@@ -120,30 +113,22 @@ Thanks! If you feel like it, you can [follow me on Twitter](https://gaby.dev/twi
 
 ## Useful commands for the nerds
 
-**IMPORTANT NOTE:** the following instructions are meant for running eDEX from the latest unoptimized, unreleased, development version. If you'd like to get stable software instead, refer to [these](#how-do-i-get-it) instructions.
-
 #### Starting from source:
-on *nix systems (You'll need the Xcode command line tools on macOS):
+You'll need Node.js 22.12 or newer and a C/C++ toolchain (`build-essential` and Python 3 on Linux, the Xcode command line tools on macOS).
 - clone the repository
-- `npm run install-linux`
-- `npm run start`
-
-on Windows:
-- start cmd or powershell **as administrator**
-- clone the repository
-- `npm run install-windows`
+- `npm run install-linux` (or `npm run install-windows` on Windows)
 - `npm run start`
 
 #### Building
 Note: Due to native modules, you can only build targets for the host OS you are using.
 
-- `npm install` (NOT `install-linux` or `install-windows`)
+- `npm ci`
 - `npm run build-linux` or `build-windows` or `build-darwin`
 
 The script will minify the source code, recompile native dependencies and create distributable assets in the `dist` folder.
 
 #### Getting the bleeding edge
-If you're interested in running the latest in-development version but don't want to compile source code yourself, you can can get pre-built nightly binaries on [GitHub Actions](https://github.com/GitSquared/edex-ui/actions): click the latest commits, and download the artifacts bundle for your OS.
+If you're interested in running the latest in-development version but don't want to compile source code yourself, you can get pre-built binaries on [GitHub Actions](https://github.com/dark1ltg/edex-ui/actions): click the latest commits, and download the artifacts bundle for your OS.
 
 ## Credits
 eDEX-UI's source code was primarily written by me, [Squared](https://github.com/GitSquared). If you want to get in touch with me or find other projects I'm involved in, check out [my website](https://gaby.dev).
@@ -163,4 +148,4 @@ Huge thanks to [Rob "Arscan" Scanlon](https://github.com/arscan) for making the 
 
 ## Licensing
 
-Licensed under the [GPLv3.0](https://github.com/GitSquared/edex-ui/blob/master/LICENSE).
+Licensed under the [GPLv3.0](LICENSE).

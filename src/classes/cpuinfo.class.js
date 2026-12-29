@@ -19,8 +19,7 @@ class Cpuinfo {
             this.divide = divide;
 
             let cpuName = data.manufacturer+data.brand;
-            cpuName = cpuName.substr(0, 30);
-            cpuName.substr(0, Math.min(cpuName.length, cpuName.lastIndexOf(" ")));
+            cpuName = cpuName.slice(0, 30);
 
             let innercontainer = document.createElement("div");
             innercontainer.setAttribute("id", "mod_cpuinfo_innercontainer");
@@ -123,7 +122,7 @@ class Cpuinfo {
     updateCPUload() {
         if (this.updatingCPUload) return;
         this.updatingCPUload = true;
-        window.si.currentLoad().then(data => {
+        window.si.cpuCurrentLoad().then(data => {
             let average = [[], []];
 
             if (!data.cpus) return; // Prevent memleak in rare case where systeminformation takes extra time to retrieve CPU info (see github issue #216)
@@ -152,7 +151,7 @@ class Cpuinfo {
     updateCPUtemp() {
         window.si.cpuTemperature().then(data => {
             try {
-                document.getElementById("mod_cpuinfo_temp").innerText = `${data.max}°C`;
+                document.getElementById("mod_cpuinfo_temp").innerText = `${data.max ?? "--"}°C`;
             } catch(e) {
                 // See above notice
             }

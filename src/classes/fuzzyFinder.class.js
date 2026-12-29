@@ -51,7 +51,7 @@ class FuzzyFinder {
                     break;
                 case 'ArrowDown':
                     selectedEl = document.querySelector('li.fuzzyFinderMatchSelected');
-                    selected = Number(selectedEl.id.substr(17));
+                    selected = Number(selectedEl.id.slice(17));
                     next = (document.getElementById(`fuzzyFinderMatch-${selected+1}`)) ? selected+1 : 0;
                     nextEl = document.getElementById(`fuzzyFinderMatch-${next}`);
                     selectedEl.removeAttribute("class");
@@ -60,7 +60,7 @@ class FuzzyFinder {
                     break;
                 case 'ArrowUp':
                     selectedEl = document.querySelector('li.fuzzyFinderMatchSelected');
-                    selected = Number(selectedEl.id.substr(17));
+                    selected = Number(selectedEl.id.slice(17));
                     next = (document.getElementById(`fuzzyFinderMatch-${selected-1}`)) ? selected-1: 0;
                     nextEl = document.getElementById(`fuzzyFinderMatch-${next}`);
                     selectedEl.removeAttribute("class");

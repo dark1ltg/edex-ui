@@ -30,16 +30,59 @@ if (!gotLock) {
 signale.time("Startup");
 
 const electron = require("electron");
-require('@electron/remote/main').initialize()
 const ipc = electron.ipcMain;
 const path = require("path");
-const url = require("url");
 const fs = require("fs");
 const which = require("which");
 const Terminal = require("./classes/terminal.class.js").Terminal;
 
 ipc.on("log", (e, type, content) => {
     signale[type](content);
+});
+
+// IPC bridge replacing the removed Electron `remote` module
+ipc.on("app-info", e => {
+    e.returnValue = {
+        userData: app.getPath("userData"),
+        version: app.getVersion(),
+        argv: process.argv,
+        ttyToken: tty ? tty.token : null
+    };
+});
+ipc.handle("app-command", async (e, command, arg) => {
+    const target = BrowserWindow.fromWebContents(e.sender);
+    switch (command) {
+        case "focus": return app.focus();
+        case "quit": return app.quit();
+        case "relaunch": app.relaunch(); return app.quit();
+        case "minimize": return target.minimize();
+        case "toggleDevTools": return e.sender.toggleDevTools();
+        case "toggleFullScreen": {
+            const useFullscreen = !target.isFullScreen();
+            target.setFullScreen(useFullscreen);
+            return useFullscreen;
+        }
+        case "displayCount": return electron.screen.getAllDisplays().length;
+        case "readClipboard": return electron.clipboard.readText();
+        case "writeClipboard": return electron.clipboard.writeText(arg);
+        case "openPath": return shell.openPath(arg);
+        case "openExternal":
+            if (/^https?:\/\//i.test(arg)) return shell.openExternal(arg);
+            return;
+        case "registerShortcuts":
+            electron.globalShortcut.unregisterAll();
+            arg.forEach((trigger, index) => {
+                try {
+                    electron.globalShortcut.register(trigger, () => {
+                        if (!e.sender.isDestroyed()) e.sender.send("shortcut", index);
+                    });
+                } catch (err) {
+                    signale.warn(`Invalid shortcut "${trigger}": ${err.message}`);
+                }
+            });
+            return;
+        case "unregisterShortcuts": return electron.globalShortcut.unregisterAll();
+    }
 });
 
 var win, tty, extraTtys;
@@ -113,7 +156,7 @@ if (!fs.existsSync(shortcutsFile)) {
         { type: "app", trigger: "Ctrl+Shift+P", action: "KB_PASSMODE", enabled: true },
         { type: "app", trigger: "Ctrl+Shift+I", action: "DEV_DEBUG", enabled: false },
         { type: "app", trigger: "Ctrl+Shift+F5", action: "DEV_RELOAD", enabled: true },
-        { type: "shell", trigger: "Ctrl+Shift+Alt+Space", action: "neofetch", linebreak: true, enabled: false }
+        { type: "shell", trigger: "Ctrl+Shift+Alt+Space", action: "fastfetch", linebreak: true, enabled: false }
     ], "", 4));
     signale.info(`Default keymap written to ${shortcutsFile}`);
 }
@@ -192,22 +235,43 @@ function createWindow(settings) {
         backgroundColor: '#000000',
         webPreferences: {
             devTools: true,
-	    enableRemoteModule: true,
             contextIsolation: false,
             backgroundThrottling: false,
             webSecurity: true,
             nodeIntegration: true,
+            sandbox: false,
             nodeIntegrationInSubFrames: false,
             allowRunningInsecureContent: false,
             experimentalFeatures: settings.experimentalFeatures || false
         }
     });
 
-    win.loadURL(url.format({
-        pathname: path.join(__dirname, 'ui.html'),
-        protocol: 'file:',
-        slashes: true
-    }));
+    let resizeTimeout;
+    win.on("resize", () => {
+        if (settings.keepGeometry === false) return;
+        clearTimeout(resizeTimeout);
+        resizeTimeout = setTimeout(() => {
+            if (win.isDestroyed() || win.isFullScreen()) return;
+            if (win.isMaximized()) {
+                win.unmaximize();
+                win.setFullScreen(true);
+                return;
+            }
+
+            let size = win.getSize();
+            if (size[0] >= size[1]) {
+                win.setSize(size[0], parseInt(size[0] * 9 / 16));
+            } else {
+                win.setSize(parseInt(size[1] * 16 / 9), size[1]);
+            }
+        }, 100);
+    });
+
+    win.on("leave-full-screen", () => {
+        win.setSize(960, 540);
+    });
+
+    win.loadFile(path.join(__dirname, 'ui.html'));
 
     signale.complete("Frontend window created!");
     win.show();
@@ -231,7 +295,7 @@ app.on('ready', async () => {
     if (!require("fs").existsSync(settings.cwd)) throw new Error("Configured cwd path does not exist.");
 
     // See #366
-    let cleanEnv = await require("shell-env")(settings.shell).catch(e => { throw e; });
+    let cleanEnv = await require("shell-env").shellEnv(settings.shell).catch(e => { throw e; });
 
     Object.assign(cleanEnv, {
         TERM: "xterm-256color",
@@ -307,7 +371,7 @@ app.on('ready', async () => {
             signale.success(`New terminal back-end initialized at ${port}`);
             term.onclosed = (code, signal) => {
                 term.ondisconnected = () => {};
-                term.wss.close();
+                term.closeServer();
                 signale.complete(`TTY exited at ${port}`, code, signal);
                 extraTtys[term.port] = null;
                 term = null;
@@ -319,13 +383,13 @@ app.on('ready', async () => {
             term.ondisconnected = () => {
                 term.onclosed = () => {};
                 term.close();
-                term.wss.close();
+                term.closeServer();
                 extraTtys[term.port] = null;
                 term = null;
             };
 
             extraTtys[port] = term;
-            e.sender.send("ttyspawn-reply", "SUCCESS: "+port);
+            e.sender.send("ttyspawn-reply", "SUCCESS: "+port, term.token);
         }
     });
 
@@ -348,14 +412,14 @@ app.on('ready', async () => {
 
 app.on('web-contents-created', (e, contents) => {
     // Prevent creating more than one window
-    contents.on('new-window', (e, url) => {
-        e.preventDefault();
-        shell.openExternal(url);
+    contents.setWindowOpenHandler(({url}) => {
+        if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+        return {action: "deny"};
     });
 
     // Prevent loading something else than the UI
-    contents.on('will-navigate', (e, url) => {
-        if (url !== contents.getURL()) e.preventDefault();
+    contents.on('will-navigate', e => {
+        if (e.url !== contents.getURL()) e.preventDefault();
     });
 });
 
@@ -365,8 +429,8 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
-    tty.close();
-    Object.keys(extraTtys).forEach(key => {
+    if (tty) tty.close();
+    Object.keys(extraTtys || {}).forEach(key => {
         if (extraTtys[key] !== null) {
             extraTtys[key].close();
         }
