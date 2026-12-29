@@ -53,6 +53,7 @@ class Toplist {
                                 <td>${Math.round(proc.mem*10)/10}%</td>`;
                 document.getElementById("mod_toplist_table").append(el);
             });
+        }).catch(e => console.warn(e)).finally(() => {
             this.currentlyUpdating = false;
         });
     }
@@ -188,6 +189,8 @@ class Toplist {
                         document.getElementById("processList").append(el);
                     });
                 }
+            }).catch(() => {
+                currentlyUpdating = false;
             });
         }
 

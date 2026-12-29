@@ -59,7 +59,10 @@ ipc.handle("app-command", async (e, command, arg) => {
         case "focus": return app.focus();
         case "quit": return app.quit();
         case "relaunch": app.relaunch(); return app.quit();
-        case "minimize": return target.minimize();
+        case "minimize":
+            // Some Wayland compositors ignore this, leaving a visible window that no longer takes input
+            if (isWayland()) return;
+            return target.minimize();
         case "setPaused": Terminal.paused = arg === true; return;
         case "toggleDevTools": return e.sender.toggleDevTools();
         case "toggleFullScreen": {
@@ -146,6 +149,25 @@ try {
 } catch(e) {
     signale.info(`Base config dir is ${electron.app.getPath("userData")}`);
 }
+const readJSON = file => JSON.parse(fs.readFileSync(file, "utf-8").replace(/^\uFEFF/, ""));
+
+// Move unreadable config files aside so they get recreated and the user can recover their contents
+function setAsideInvalidConfig(file, valid) {
+    if (!fs.existsSync(file)) return;
+    try {
+        if (valid(readJSON(file))) return;
+    } catch (e) {
+        if (!(e instanceof SyntaxError)) throw e;
+    }
+    const backup = `${file}.broken-${Date.now()}`;
+    fs.renameSync(file, backup);
+    startupNotice(`${path.basename(file)} was unreadable and has been reset. The old file was saved as ${backup}`);
+}
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+setAsideInvalidConfig(settingsFile, isObject);
+setAsideInvalidConfig(shortcutsFile, Array.isArray);
+setAsideInvalidConfig(lastWindowStateFile, isObject);
+
 // Create default settings file
 if (!fs.existsSync(settingsFile)) {
     fs.writeFileSync(settingsFile, JSON.stringify({
@@ -204,7 +226,7 @@ if (!fs.existsSync(shortcutsFile)) {
 } else {
     // Add shortcuts introduced after this keymap was created, without taking over keys already in use
     try {
-        const keymap = JSON.parse(fs.readFileSync(shortcutsFile, "utf-8"));
+        const keymap = readJSON(shortcutsFile);
         const missing = terminalShortcuts.filter(cut => !keymap.some(k => k.action === cut.action));
         if (missing.length > 0) {
             missing.forEach(cut => {
@@ -254,9 +276,15 @@ fs.readdirSync(innerFontsDir).forEach(e => {
 
 // Version history logging
 const versionHistoryPath = path.join(electron.app.getPath("userData"), "versions_log.json");
-var versionHistory = fs.existsSync(versionHistoryPath) ? require(versionHistoryPath) : {};
+var versionHistory = {};
+try {
+    versionHistory = JSON.parse(fs.readFileSync(versionHistoryPath, "utf-8"));
+} catch (e) {
+    // Missing or damaged: start a new history
+}
+if (!isObject(versionHistory)) versionHistory = {};
 var version = app.getVersion();
-if (typeof versionHistory[version] === "undefined") {
+if (!isObject(versionHistory[version])) {
 	versionHistory[version] = {
 		firstSeen: Date.now(),
 		lastSeen: Date.now()
@@ -347,6 +375,23 @@ function createWindow(settings) {
     win.on("focus", () => { if (Terminal.paused) setHidden(false); });
     win.webContents.on("did-finish-load", () => setHidden(win.isMinimized()));
 
+    // Bring the interface back if its process dies; the main shell keeps running
+    let crashes = [];
+    win.webContents.on("render-process-gone", (e, details) => {
+        if (details.reason === "clean-exit" || win.isDestroyed()) return;
+        signale.error(`Interface process gone (${details.reason}, exit code ${details.exitCode})`);
+        const now = Date.now();
+        crashes = crashes.filter(t => now - t < 60000);
+        crashes.push(now);
+        if (crashes.length > 3) {
+            dialog.showErrorBox("eDEX-UI crashed", `The interface keeps crashing (${details.reason}).`);
+            app.quit();
+            return;
+        }
+        if (crashes.length === 1) startupNotice(`The interface stopped unexpectedly (${details.reason}) and was reloaded.`);
+        win.webContents.reload();
+    });
+
     win.loadFile(path.join(__dirname, 'ui.html'));
 
     signale.complete("Frontend window created!");
@@ -354,16 +399,29 @@ function createWindow(settings) {
     if (!settings.allowWindowed) {
         // Locking the size on Wayland makes the window larger than the screen
         if (!isWayland()) win.setResizable(false);
-    } else if (!require(lastWindowStateFile)["useFullscreen"]) {
+    } else if (!readJSON(lastWindowStateFile)["useFullscreen"]) {
         win.setFullScreen(false);
     }
 
     signale.watch("Waiting for frontend connection...");
 }
 
-app.on('ready', async () => {
+app.on('ready', () => {
+    start().catch(e => {
+        // Without a window this process would otherwise linger and block later launches
+        signale.fatal(e);
+        dialog.showErrorBox("eDEX-UI could not start", (e && e.message) || String(e));
+        if (tty) tty.close();
+        app.exit(1);
+    });
+});
+
+async function start() {
+    // Electron's default menu binds keys such as Ctrl+Shift+R that would reload or close the app
+    if (process.platform === "linux") electron.Menu.setApplicationMenu(null);
+
     signale.pending(`Loading settings file...`);
-    let settings = Object.assign({}, require(settingsFile));
+    let settings = Object.assign({}, readJSON(settingsFile));
     signale.pending(`Resolving shell path...`);
     const configuredShell = settings.shell;
     settings.shell = configuredShell ? await which(configuredShell, {nothrow: true}) : null;
@@ -390,9 +448,15 @@ app.on('ready', async () => {
     startup.cwd = settings.cwd;
 
     // See #366
-    let cleanEnv = await require("shell-env").shellEnv(settings.shell).catch(e => {
-        signale.warn(`Could not read the shell environment, using the current one: ${e.message || e}`);
-        return Object.assign({}, process.env);
+    const {launchEnv, shellEnv} = require("./classes/shellEnv.js");
+    const baseEnv = launchEnv();
+    let cleanEnv = await shellEnv(settings.shell, baseEnv).catch(e => {
+        if (e.code === "ETIMEDOUT") {
+            startupNotice(`${e.message}. Check its startup files; using the environment eDEX-UI was launched with.`);
+        } else {
+            signale.warn(`Could not read the shell environment, using the current one: ${e.message || e}`);
+        }
+        return Object.assign({}, baseEnv);
     });
 
     Object.assign(cleanEnv, {
@@ -518,7 +582,7 @@ app.on('ready', async () => {
     ipc.on("setKbOverride", (e, arg) => {
         kbOverride = arg;
     });
-});
+}
 
 app.on('web-contents-created', (e, contents) => {
     // Prevent creating more than one window

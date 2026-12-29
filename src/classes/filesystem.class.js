@@ -58,9 +58,12 @@ class FilesystemDisplay {
         this._noTracking = false;
         this._runNextTick = false;
         this._reading = false;
+        this._readId = 0;
+        this._renderId = 0;
+        this._more = null;
 
         this._timer = window.pollEvery(() => {
-            if (this._runNextTick === true) {
+            if (this._runNextTick === true && !this._reading) {
                 this._runNextTick = false;
                 this.readFS(this.dirpath);
             }
@@ -85,11 +88,17 @@ class FilesystemDisplay {
             }
         });
 
-        this.setFailedState = () => {
+        // Shown until the next successful read
+        this.setFailedState = (dir, err) => {
             this.failed = true;
-            container.innerHTML = `
-            <h3 class="title"><p>FILESYSTEM</p><p id="fs_disp_title_dir">EXECUTION FAILED</p></h3>
-            <h2 id="fs_disp_error">CANNOT ACCESS CURRENT WORKING DIRECTORY</h2>`;
+            this.dirpath = dir;
+            this.cwd = [{name: "Show disks", type: "showDisks"}];
+            const gone = err && err.code === "ENOENT";
+            if (dir !== "/" && /^[A-Z]:\\$/i.test(dir) === false) {
+                // A deleted directory can't be left with a relative path
+                this.cwd.push(gone ? {name: "Go up", type: "up", path: path.resolve(dir.replace(/ \(deleted\)$/, ""), "..")} : {name: "Go up", type: "up"});
+            }
+            this.render(this.cwd);
         };
 
         this.followTab = () => {
@@ -104,9 +113,7 @@ class FilesystemDisplay {
 
                 if (cwd && cwd !== this.cwd_path && window.currentTerm === num) {
                     this.cwd_path = cwd;
-                    if (this._fsWatcher) {
-                        this._fsWatcher.close();
-                    }
+                    this.unwatchFS();
                     if (cwd.startsWith("FALLBACK |-- ")) {
                         this.readFS(cwd.slice(13));
                         this._noTracking = true;
@@ -119,15 +126,30 @@ class FilesystemDisplay {
         };
         this.followTab();
 
-        this.watchFS = dir => {
+        this.unwatchFS = () => {
+            this._runNextTick = false;
             if (this._fsWatcher) {
                 this._fsWatcher.close();
+                this._fsWatcher = null;
             }
-            this._fsWatcher = fs.watch(dir, (eventType, filename) => {
-                if (eventType != "change") { // #758 - Don't refresh file view if only file contents have changed.
-                    this._runNextTick = true;
-                }
-            });
+        };
+
+        this.watchFS = dir => {
+            this.unwatchFS();
+            // Watching is optional: the listing still works without it
+            try {
+                const watcher = fs.watch(dir, (eventType, filename) => {
+                    if (eventType != "change") { // #758 - Don't refresh file view if only file contents have changed.
+                        this._runNextTick = true;
+                    }
+                });
+                watcher.on("error", () => {
+                    if (this._fsWatcher === watcher) this.unwatchFS();
+                });
+                this._fsWatcher = watcher;
+            } catch (e) {
+                console.warn(e);
+            }
         };
 
         this.toggleHidedotfiles = () => {
@@ -138,6 +160,7 @@ class FilesystemDisplay {
                 container.classList.add("hideDotfiles");
                 window.settings.hideDotfiles = true;
             }
+            this.fillView();
         };
 
         this.toggleListview = () => {
@@ -148,13 +171,17 @@ class FilesystemDisplay {
                 container.classList.add("list-view");
                 window.settings.fsListView = true;
             }
+            this.fillView();
         };
 
         this.readFS = async dir => {
-            if (this.failed === true || this._reading) return false;
+            // The newest request wins; older ones stop at their next step
+            const readId = ++this._readId;
             this._reading = true;
 
             document.getElementById("fs_disp_title_dir").innerText = this.dirpath;
+            this._renderId++;
+            this._more = null;
             this.filesContainer.setAttribute("class", "");
             this.filesContainer.innerHTML = "";
             if (this._noTracking) {
@@ -163,28 +190,29 @@ class FilesystemDisplay {
 
             if (process.platform === "win32" && dir.endsWith(":")) dir = dir+"\\";
             let tcwd = dir;
-            let content = await this._asyncFSwrapper.readdir(tcwd).catch(err => {
+            let content;
+            try {
+                content = await this._asyncFSwrapper.readdir(tcwd);
+            } catch (err) {
+                if (readId !== this._readId) return false;
                 console.warn(err);
-                if (this._noTracking === true && this.dirpath) { // #262
-                    this.setFailedState();
-                    setTimeout(() => {
-                        this.readFS(this.dirpath);
-                    }, 1000);
-                } else {
-                    this.setFailedState();
+                this._reading = false;
+                if (this._noTracking === true && this.dirpath && !this.failed && this.dirpath !== tcwd) { // #262
+                    return this.readFS(this.dirpath);
                 }
-            });
+                this.setFailedState(tcwd, err);
+                this.reCalculateDiskUsage(tcwd);
+                return false;
+            }
+            if (readId !== this._readId) return false;
 
             this.reCalculateDiskUsage(tcwd);
 
-            this.cwd = [];
+            const entries = [];
 
             await Promise.all(content.map(async (file, i) => {
-                    let fstat = await this._asyncFSwrapper.lstat(path.join(tcwd, file)).catch(e => {
-                        if (!e.message.includes("EPERM") && !e.message.includes("EBUSY") && !e.message.includes("ENOENT")) {
-                            throw e;
-                        }
-                    });
+                    // An entry that can't be inspected is shown as a system file
+                    let fstat = await this._asyncFSwrapper.lstat(path.join(tcwd, file)).catch(() => undefined);
 
                     let e = {
                         name: file,
@@ -226,10 +254,12 @@ class FilesystemDisplay {
 
                     if (file.startsWith(".")) e.hidden = true;
 
-                    this.cwd.push(e);
-            })).catch(() => { this.setFailedState() });
+                    entries.push(e);
+            }));
 
-            if (this.failed) return false;
+            if (readId !== this._readId) return false;
+            this.failed = false;
+            this.cwd = entries;
 
             let ordering = {
                 dir: 0,
@@ -260,9 +290,9 @@ class FilesystemDisplay {
         };
 
         this.readDevices = async () => {
-            if (this.failed === true) return false;
-
-            let blocks = await window.si.blockDevices();
+            const readId = this._readId;
+            let blocks = await window.si.blockDevices().catch(() => null);
+            if (!blocks || readId !== this._readId) return false;
             let devices = [];
             blocks.forEach(block => {
                 if (fs.existsSync(block.mount)) {
@@ -283,10 +313,8 @@ class FilesystemDisplay {
         };
 
         this.render = async (originBlockList, isDiskView) => {
-            // Work on a clone of the blocklist to avoid altering fsDisp.cwd
-            let blockList = JSON.parse(JSON.stringify(originBlockList));
-
-            if (this.failed === true) return false;
+            const renderId = ++this._renderId;
+            this._more = null;
 
             if (isDiskView) {
                 document.getElementById("fs_disp_title_dir").innerText = "Showing available block devices";
@@ -299,8 +327,9 @@ class FilesystemDisplay {
                 document.querySelector("section#filesystem > h3.title > p:first-of-type").innerText = "FILESYSTEM - TRACKING FAILED, RUNNING DETACHED FROM TTY";
             }
 
-            let filesDOM = ``;
-            blockList.forEach((e, blockIndex) => {
+            const blockHTML = (original, blockIndex) => {
+                // Work on a clone to avoid altering fsDisp.cwd
+                let e = Object.assign({}, original);
                 let hidden = e.hidden ? " hidden" : "";
 
                 let icon = "";
@@ -389,7 +418,7 @@ class FilesystemDisplay {
                     e.lastAccessed = "--";
                 }
 
-                filesDOM += `<div class="fs_disp_${e.type}${hidden} animationWait" data-index="${blockIndex}">
+                return `<div class="fs_disp_${e.type}${hidden}${animate ? " animationWait" : ""}" data-index="${blockIndex}">
                                 <svg viewBox="0 0 ${icon.width} ${icon.height}" fill="${this.iconcolor}">
                                     ${icon.svg}
                                 </svg>
@@ -398,9 +427,27 @@ class FilesystemDisplay {
                                 <h4>${e.size}</h4>
                                 <h4>${e.lastAccessed}</h4>
                             </div>`;
-            });
-            this.filesContainer.innerHTML = filesDOM;
+            };
+
+            // Large directories are added in batches as the user scrolls
+            const batchSize = 150;
+            let next = 0;
+            let animate = true;
+            const addBatch = () => {
+                let filesDOM = ``;
+                let visible = 0;
+                while (next < originBlockList.length && visible < batchSize) {
+                    const entry = originBlockList[next];
+                    filesDOM += blockHTML(entry, next++);
+                    if (!(entry.hidden && window.settings.hideDotfiles === true)) visible++;
+                }
+                this._more = next < originBlockList.length ? addBatch : null;
+                return filesDOM;
+            };
+            this.filesContainer.innerHTML = addBatch() + ((this.failed && !isDiskView) ? `<h2 id="fs_disp_error">CANNOT ACCESS CURRENT WORKING DIRECTORY</h2>` : "");
+            animate = false;
             this._shown = isDiskView ? originBlockList : this.cwd;
+            this.fillView();
 
             if (this.filesContainer.getAttribute("class").endsWith("disks")) {
                 document.getElementById("fs_space_bar").setAttribute("onclick", "window.fsDisp.render(window.fsDisp.cwd)");
@@ -409,20 +456,29 @@ class FilesystemDisplay {
                 if (this.fsBlock) this.renderDiskUsage(this.fsBlock);
             }
 
-            // Render animation
-            let id = 0;
-            while (this.filesContainer.childNodes[id]) {
-                let e = this.filesContainer.childNodes[id];
-                e.setAttribute("class", e.className.replace(" animationWait", ""));
+            // Render animation, limited to roughly the first screenful
+            const children = Array.from(this.filesContainer.children);
+            const animated = 40;
+            children.slice(animated).forEach(e => e.classList.remove("animationWait"));
+            for (const e of children.slice(0, animated)) {
+                if (renderId !== this._renderId) return;
+                e.classList.remove("animationWait");
 
-                if (window.settings.hideDotfiles !== true || e.className.indexOf("hidden") === -1) {
+                if (e.id !== "fs_disp_error" && (window.settings.hideDotfiles !== true || !e.classList.contains("hidden"))) {
                     window.audioManager.folder.play();
                     await _delay(30);
                 }
-
-                id++;
             }
         };
+
+        this.fillView = () => {
+            const view = this.filesContainer;
+            while (this._more && view.clientHeight > 0 && view.scrollHeight - view.scrollTop - view.clientHeight < view.clientHeight) {
+                view.insertAdjacentHTML("beforeend", this._more());
+            }
+        };
+        this.filesContainer.addEventListener("scroll", this.fillView, {passive: true});
+        window.addEventListener("resize", this.fillView);
 
         // Quotes a path for the shell, keeping the familiar double quotes when they are safe
         this.quote = p => {
@@ -442,7 +498,8 @@ class FilesystemDisplay {
 
             if (block.type === "showDisks") return this.readDevices();
             if (block.type === "up") {
-                return this._noTracking ? this.readFS(path.resolve(this.dirpath, "..")) : term.writelr("cd ..");
+                if (this._noTracking) return this.readFS(block.path || path.resolve(this.dirpath, ".."));
+                return term.writelr("cd "+(block.path ? this.quote(block.path) : ".."));
             }
             if (keys.isCtrlOn == "true") {
                 appCommand("openPath", block.path);

@@ -256,7 +256,7 @@ class Terminal {
             });
 
             this.term.textarea.addEventListener("keydown", e => {
-                if (e.key === "F11" && window.settings.allowWindowed) {
+                if (e.key === "F11" && window.settings.allowWindowed && process.platform !== "linux") {
                     e.preventDefault();
                     window.toggleFullScreen();
                 }

@@ -52,15 +52,17 @@ if (cluster.isPrimary) {
     let quitting = false;
     let fallbackSi = null;
 
-    const reply = (sender, id, res) => {
-        if (!sender.isDestroyed()) sender.send("systeminformation-reply-"+id, res);
+    const reply = (sender, id, res, error) => {
+        if (!sender.isDestroyed()) sender.send("systeminformation-reply-"+id, res, error);
+    };
+    const fail = (sender, type, id, error) => {
+        signale.warn(`systeminformation ${type} failed: ${error}`);
+        reply(sender, id, null, String(error) || "failed");
     };
 
     const runLocally = (sender, type, id, args) => {
         fallbackSi = fallbackSi || require("systeminformation");
-        run(fallbackSi, type, args).then(res => reply(sender, id, res)).catch(e => {
-            signale.warn(`systeminformation ${type} failed: ${e}`);
-        });
+        run(fallbackSi, type, args).then(res => reply(sender, id, res)).catch(e => fail(sender, type, id, e));
     };
 
     if (require("os").cpus().length > 1) {
@@ -76,7 +78,7 @@ if (cluster.isPrimary) {
                 if (!job) return;
                 delete queue[msg.id];
                 if (msg.error) {
-                    signale.warn(`systeminformation ${job.type} failed: ${msg.error}`);
+                    fail(job.sender, job.type, job.id, msg.error);
                 } else {
                     reply(job.sender, job.id, msg.res);
                 }
@@ -101,7 +103,7 @@ if (cluster.isPrimary) {
 
     ipc.on("systeminformation-call", (e, type, id, ...args) => {
         if (!allowedCalls.has(type)) {
-            signale.warn("Illegal request for systeminformation");
+            fail(e.sender, type, id, "Illegal request for systeminformation");
             return;
         }
 
@@ -112,7 +114,16 @@ if (cluster.isPrimary) {
         // IDs restart when the frontend reloads, so key jobs uniquely here
         const key = nextKey++;
         queue[key] = {sender: e.sender, type, id, args};
-        worker.send({id: key, type, args});
+        try {
+            worker.send({id: key, type, args}, err => {
+                if (!err || !queue[key]) return;
+                delete queue[key];
+                runLocally(e.sender, type, id, args);
+            });
+        } catch (err) {
+            delete queue[key];
+            runLocally(e.sender, type, id, args);
+        }
     });
 } else if (cluster.isWorker) {
     const signale = require("signale");

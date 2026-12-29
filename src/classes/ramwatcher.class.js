@@ -74,6 +74,7 @@ class RAMwatcher {
             let usedSwapGiB = Math.round((data.swapused/1073742000)*10)/10;
             document.getElementById("mod_ramwatcher_swaptext").innerText = `${usedSwapGiB} GiB`;
 
+        }).catch(e => console.warn(e)).finally(() => {
             this.currentlyUpdating = false;
         });
     }

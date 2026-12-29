@@ -18,10 +18,13 @@ section#filesystem.hideDotfiles > h3.title > p#fs_disp_title_dir::before {
     content: "dotfiles hidden - ";
 }
 
-h2#fs_disp_error {
+div#fs_disp_container > h2#fs_disp_error {
+    grid-column: 1 / -1;
+    width: auto;
+    margin: 0;
     font-weight: bold;
     text-align: center;
-    padding-top: 12vh;
+    cursor: default;
 }
 
 div#fs_disp_container {

@@ -14,7 +14,8 @@ class Cpuinfo {
 
         this.series = [];
         this.charts = [];
-        window.si.cpu().then(data => {
+        const load = () => window.si.cpu().catch(() => _delay(5000).then(load));
+        load().then(data => {
             let divide = Math.floor(data.cores/2);
             this.divide = divide;
 
@@ -74,22 +75,16 @@ class Cpuinfo {
                 }));
             }
 
-            for (var i = 0; i < data.cores; i++) {
-                // Create TimeSeries
-                this.series.push(new TimeSeries());
-
-                let serie = this.series[i];
+            this.addSeries = () => {
+                let serie = new TimeSeries();
                 let options = {
                     lineWidth: 1.7,
                     strokeStyle: `rgb(${window.theme.r},${window.theme.g},${window.theme.b})`
                 };
-
-                if (i < divide) {
-                    this.charts[0].addTimeSeries(serie, options);
-                } else {
-                    this.charts[1].addTimeSeries(serie, options);
-                }
-            }
+                this.charts[(this.series.length < divide) ? 0 : 1].addTimeSeries(serie, options);
+                this.series.push(serie);
+            };
+            for (var i = 0; i < data.cores; i++) this.addSeries();
 
             for (var i = 0; i < 2; i++) {
                 this.charts[i].streamTo(document.getElementById(`mod_cpuinfo_canvas_${i}`), 1000);
@@ -129,6 +124,8 @@ class Cpuinfo {
             if (!data.cpus) return; // Prevent memleak in rare case where systeminformation takes extra time to retrieve CPU info (see github issue #216)
 
             data.cpus.forEach((e, i) => {
+                // More cores may have come online since startup
+                if (!this.series[i]) this.addSeries();
                 this.series[i].append(new Date().getTime(), e.load);
 
                 if (i < this.divide) {
@@ -146,6 +143,7 @@ class Cpuinfo {
                     // Fail silently, DOM element is probably getting refreshed (new theme, etc)
                 }
             });
+        }).catch(e => console.warn(e)).finally(() => {
             this.updatingCPUload = false;
         });
     }
@@ -163,6 +161,7 @@ class Cpuinfo {
         this.updatingCPUspeed = true
         window.si.cpu().then(data => {
             this.showCPUspeed(data);
+        }).catch(e => console.warn(e)).finally(() => {
             this.updatingCPUspeed = false;
         });
     }
@@ -183,6 +182,7 @@ class Cpuinfo {
             } catch(e) {
                 // See above notice
             }
+        }).catch(e => console.warn(e)).finally(() => {
             this.updatingCPUtasks = false;
         });
     }

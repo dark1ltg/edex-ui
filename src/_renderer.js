@@ -50,9 +50,29 @@ const shortcutsFile = path.join(settingsDir, "shortcuts.json");
 const lastWindowStateFile = path.join(settingsDir, "lastWindowState.json");
 
 // Load config
-window.settings = require(settingsFile);
-window.shortcuts = require(shortcutsFile);
-window.lastWindowState = require(lastWindowStateFile);
+const readJSON = file => JSON.parse(fs.readFileSync(file, "utf-8").replace(/^\uFEFF/, ""));
+const startupWarning = message => {
+    ipc.send("log", "warn", message);
+    appInfo.notices.push(message);
+};
+// A config file can be broken while the app runs; keep the last good copy for reloads
+function readConfig(file, valid, fallback) {
+    const cacheKey = "config:"+path.basename(file);
+    try {
+        const value = readJSON(file);
+        if (!valid(value)) throw new Error("unexpected content");
+        try { sessionStorage.setItem(cacheKey, JSON.stringify(value)); } catch (e) {}
+        return value;
+    } catch (e) {
+        startupWarning(`Could not read ${path.basename(file)}: ${e.message}`);
+        try { return JSON.parse(sessionStorage.getItem(cacheKey)) || fallback; } catch (err) { return fallback; }
+    }
+}
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+window.settings = Object.assign({keyboard: "en-US", theme: "tron"}, readConfig(settingsFile, isObject, {}));
+window.shortcuts = readConfig(shortcutsFile, Array.isArray, [])
+    .filter(cut => isObject(cut) && typeof cut.trigger === "string" && typeof cut.action === "string");
+window.lastWindowState = readConfig(lastWindowStateFile, isObject, {useFullscreen: true});
 
 // Load CLI parameters
 if (appInfo.argv.includes("--nointro")) {
@@ -66,14 +86,38 @@ if (appInfo.argv.includes("--nocursor")) {
     window.settings.nocursorOverride = false;
 }
 
+function readTheme(file) {
+    const theme = readJSON(file);
+    if (!isObject(theme) || !["colors", "cssvars", "terminal"].every(key => isObject(theme[key]))) {
+        throw new Error("missing colors, cssvars or terminal section");
+    }
+    if ([theme.cssvars.font_main, theme.cssvars.font_main_light, theme.terminal.fontFamily].some(font => typeof font !== "string")) {
+        throw new Error("missing font names");
+    }
+    if (["r", "g", "b"].some(key => theme.colors[key] == null || theme.colors[key] === "" || isNaN(theme.colors[key]))) {
+        throw new Error("invalid colors");
+    }
+    if (!isObject(theme.globe)) theme.globe = {};
+    return theme;
+}
+function loadFallbackTheme(error) {
+    startupWarning(`Could not load theme "${window.settings.theme}" (${error.message || error}), using tron instead.`);
+    window.settings.theme = "tron";
+    window.isTermFilterValidated = false;
+    ipc.send("setThemeOverride", null);
+    _loadTheme(readTheme(path.join(__dirname, "assets/themes/tron.json")));
+}
+
 // Retrieve theme override (hotswitch)
 ipc.once("getThemeOverride", (e, theme) => {
     if (theme !== null) {
         window.settings.theme = theme;
         window.settings.nointroOverride = true;
-        _loadTheme(require(path.join(themesDir, window.settings.theme+".json")));
-    } else {
-        _loadTheme(require(path.join(themesDir, window.settings.theme+".json")));
+    }
+    try {
+        _loadTheme(readTheme(path.join(themesDir, window.settings.theme+".json")));
+    } catch (err) {
+        loadFallbackTheme(err);
     }
 });
 ipc.send("getThemeOverride");
@@ -107,11 +151,11 @@ window._loadTheme = theme => {
     let termFont = loadFont(theme.terminal.fontFamily);
 
     document.fonts.add(mainFont);
-    document.fonts.load("12px "+theme.cssvars.font_main);
+    document.fonts.load("12px "+theme.cssvars.font_main).catch(() => {});
     document.fonts.add(lightFont);
-    document.fonts.load("12px "+theme.cssvars.font_main_light);
+    document.fonts.load("12px "+theme.cssvars.font_main_light).catch(() => {});
     document.fonts.add(termFont);
-    document.fonts.load("12px "+theme.terminal.fontFamily);
+    document.fonts.load("12px "+theme.terminal.fontFamily).catch(() => {});
 
     document.querySelector("head").innerHTML += `<style class="theming">
     :root {
@@ -181,7 +225,18 @@ function initSystemInformationProxy() {
 
     const call = (prop, args) => new Promise((resolve, reject) => {
         let id = nextId++;
-        ipc.once("systeminformation-reply-"+id, (e, res) => resolve(res));
+        const channel = "systeminformation-reply-"+id;
+        const onReply = (e, res, error) => {
+            clearTimeout(timer);
+            if (error) reject(new Error(`${prop}: ${error}`));
+            else resolve(res);
+        };
+        // A stuck call must not block its panel forever
+        const timer = setTimeout(() => {
+            ipc.removeListener(channel, onReply);
+            reject(new Error(`${prop}: timed out`));
+        }, 60000);
+        ipc.once(channel, onReply);
         ipc.send("systeminformation-call", prop, id, ...args);
     });
 
@@ -200,6 +255,9 @@ function initSystemInformationProxy() {
                         entry.result = call(prop, args).then(res => {
                             entry.done = Date.now();
                             return res;
+                        }, err => {
+                            if (shared[prop] === entry) delete shared[prop];
+                            throw err;
                         });
                     }
                     // Callers may sort or modify their copy
@@ -207,7 +265,9 @@ function initSystemInformationProxy() {
                 } else {
                     result = call(prop, args);
                 }
-                if (callback) result.then(callback);
+                // The backend logs failures; callers that don't handle them simply skip this reading
+                result.catch(() => {});
+                if (callback) result.then(callback, () => {});
                 return result;
             };
         }
@@ -463,10 +523,21 @@ async function initUI() {
     </section>
     <section id="keyboard" style="opacity:0;">
     </section>`;
-    window.keyboard = new Keyboard({
-        layout: path.join(keyboardsDir, settings.keyboard+".json"),
-        container: "keyboard"
-    });
+    try {
+        window.keyboard = new Keyboard({
+            layout: path.join(keyboardsDir, settings.keyboard+".json"),
+            container: "keyboard"
+        });
+    } catch (err) {
+        startupWarning(`Could not load keyboard layout "${settings.keyboard}" (${err.message || err}), using en-US instead.`);
+        settings.keyboard = "en-US";
+        ipc.send("setKbOverride", null);
+        document.getElementById("keyboard").innerHTML = "";
+        window.keyboard = new Keyboard({
+            layout: path.join(__dirname, "assets/kb_layouts/en-US.json"),
+            container: "keyboard"
+        });
+    }
 
     await _delay(10);
 
@@ -507,21 +578,36 @@ async function initUI() {
 
     greeter.remove();
 
-    // Initialize modules
+    // Initialize modules. A panel that fails to start is left out so the terminal still loads.
     window.mods = {};
+    const startModule = (name, Module, column) => {
+        const parent = document.getElementById(column);
+        const before = parent.children.length;
+        const pollersBefore = new Set(pollers);
+        try {
+            window.mods[name] = new Module(column);
+        } catch (err) {
+            startupWarning(`The ${name} panel failed to start: ${err.message || err}`);
+            Array.from(parent.children).slice(before).forEach(el => el.remove());
+            pollers.forEach(poller => { if (!pollersBefore.has(poller)) poller.stop(); });
+        }
+    };
 
     // Left column
-    window.mods.clock = new Clock("mod_column_left");
-    window.mods.sysinfo = new Sysinfo("mod_column_left");
-    window.mods.hardwareInspector = new HardwareInspector("mod_column_left");
-    window.mods.cpuinfo = new Cpuinfo("mod_column_left");
-    window.mods.ramwatcher = new RAMwatcher("mod_column_left");
-    window.mods.toplist = new Toplist("mod_column_left");
+    startModule("clock", Clock, "mod_column_left");
+    startModule("sysinfo", Sysinfo, "mod_column_left");
+    startModule("hardwareInspector", HardwareInspector, "mod_column_left");
+    startModule("cpuinfo", Cpuinfo, "mod_column_left");
+    startModule("ramwatcher", RAMwatcher, "mod_column_left");
+    startModule("toplist", Toplist, "mod_column_left");
 
     // Right column
-    window.mods.netstat = new Netstat("mod_column_right");
-    if (!window.settings.disableGlobe) window.mods.globe = new LocationGlobe("mod_column_right");
-    window.mods.conninfo = new Conninfo("mod_column_right");
+    startModule("netstat", Netstat, "mod_column_right");
+    // These two depend on the network status
+    if (window.mods.netstat) {
+        if (!window.settings.disableGlobe) startModule("globe", LocationGlobe, "mod_column_right");
+        startModule("conninfo", Conninfo, "mod_column_right");
+    }
 
     // Fade-in animations
     document.querySelectorAll(".mod_column").forEach(e => {
@@ -564,14 +650,21 @@ async function initUI() {
             <pre id="terminal3"></pre>
             <pre id="terminal4"></pre>
         </div>`;
-    window.term = {
-        0: new Terminal({
-            role: "client",
-            parentId: "terminal0",
-            port: appInfo.ttyPort,
-            token: appInfo.ttyToken
-        })
+    const mainTerm = {
+        role: "client",
+        parentId: "terminal0",
+        port: appInfo.ttyPort,
+        token: appInfo.ttyToken
     };
+    try {
+        window.term = {0: new Terminal(mainTerm)};
+    } catch (err) {
+        // Most likely a theme value the terminal can't use
+        if (window.settings.theme === "tron") throw err;
+        loadFallbackTheme(err);
+        document.getElementById("terminal0").innerHTML = "";
+        window.term = {0: new Terminal(mainTerm)};
+    }
     window.currentTerm = 0;
     window.term[0].onprocesschange = p => {
         document.getElementById("shell_tab0").innerHTML = `<p>MAIN - ${p}</p>`;
@@ -594,9 +687,16 @@ async function initUI() {
 
     await _delay(100);
 
-    window.fsDisp = new FilesystemDisplay({
-        parentId: "filesystem"
-    });
+    try {
+        window.fsDisp = new FilesystemDisplay({
+            parentId: "filesystem"
+        });
+    } catch (err) {
+        ipc.send("log", "error", `File browser failed to start: ${err.message || err}`);
+        window.term[0].term.writeln("\033[33m"+`The file browser failed to start: ${err.message || err}`+"\033[0m");
+        const noop = () => {};
+        window.fsDisp = {cwd: [], dirpath: "", followTab: noop, toggleListview: noop, toggleHidedotfiles: noop, quote: p => p};
+    }
 
     await _delay(200);
 
@@ -620,11 +720,27 @@ window.themeChanger = theme => {
 };
 
 window.remakeKeyboard = layout => {
-    document.getElementById("keyboard").innerHTML = "";
-    window.keyboard = new Keyboard({
-        layout: path.join(keyboardsDir, layout+".json" || settings.keyboard+".json"),
-        container: "keyboard"
-    });
+    const container = document.getElementById("keyboard");
+    container.innerHTML = "";
+    try {
+        window.keyboard = new Keyboard({
+            layout: path.join(keyboardsDir, layout+".json"),
+            container: "keyboard"
+        });
+    } catch (err) {
+        container.innerHTML = "";
+        window.keyboard = new Keyboard({
+            layout: path.join(keyboardsDir, settings.keyboard+".json"),
+            container: "keyboard"
+        });
+        new Modal({
+            type: "warning",
+            title: "Could not load keyboard layout",
+            message: _escapeHtml(`${layout}: ${err.message || err}`)
+        });
+        return;
+    }
+    settings.keyboard = layout;
     ipc.send("setKbOverride", layout);
 };
 
@@ -680,7 +796,7 @@ window.focusShellTab = number => {
                     delete window.term[number];
                     if (window.activeTerminalSearch && window.activeTerminalSearch.target === closing) window.activeTerminalSearch.clear();
                     closing.term.dispose();
-                    window.useAppShortcut("PREVIOUS_TAB");
+                    if (window.currentTerm === number) window.useAppShortcut("PREVIOUS_TAB");
                 };
 
                 window.term[number].onprocesschange = p => {
@@ -689,7 +805,7 @@ window.focusShellTab = number => {
 
                 document.getElementById("shell_tab"+number).innerHTML = `<p>::${port}</p>`;
                 setTimeout(() => {
-                    window.focusShellTab(number);
+                    if (window.term[number]) window.focusShellTab(number);
                 }, 500);
             }
         });
@@ -718,7 +834,7 @@ window.openSettings = async () => {
     for (let i = 0; i < displayCount; i++) {
         if (i !== window.settings.monitor) monitors += `<option>${i}</option>`;
     }
-    let nets = await window.si.networkInterfaces();
+    let nets = await window.si.networkInterfaces().catch(() => []);
     nets.forEach(net => {
         if (net.iface !== window.settings.iface) ifaces += `<option>${net.iface}</option>`;
     });
@@ -1172,7 +1288,11 @@ window.useAppShortcut = action => {
             window.openShortcutsHelp();
             return true;
         case "FUZZY_SEARCH":
-            window.activeFuzzyFinder = new FuzzyFinder();
+            if (window.activeFuzzyFinder) {
+                window.activeFuzzyFinder.input.focus();
+            } else if (!document.getElementById("fuzzyFinder") && !document.getElementById("settingsEditor")) {
+                window.activeFuzzyFinder = new FuzzyFinder();
+            }
             return true;
         case "TERM_SEARCH":
             if (window.activeTerminalSearch) window.activeTerminalSearch.focus();
@@ -1307,6 +1427,10 @@ document.addEventListener("keydown", e => {
     }
     if (e.key === "F11" && !settings.allowWindowed) {
         e.preventDefault();
+    } else if (e.key === "F11" && process.platform === "linux") {
+        // There is no application menu on Linux to handle this
+        e.preventDefault();
+        window.toggleFullScreen();
     }
     if (e.code === "KeyD" && e.ctrlKey) {
         e.preventDefault();
