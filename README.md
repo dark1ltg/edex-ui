@@ -156,3 +156,5 @@ Huge thanks to [Rob "Arscan" Scanlon](https://github.com/arscan) for making the 
 ## Licensing
 
 Licensed under the [GPLv3.0](LICENSE).
+
+Ubuntu Sans Mono is Copyright 2011, 2022, 2023 Canonical Ltd. and is distributed under the [Ubuntu Font Licence 1.0](src/assets/fonts/ubuntu_sans_mono.LICENSE.txt).

@@ -111,7 +111,7 @@ class Terminal {
                 cursorBlink: window.theme.terminal.cursorBlink || true,
                 cursorStyle: window.theme.terminal.cursorStyle || "block",
                 allowTransparency: window.theme.terminal.allowTransparency || false,
-                fontFamily: window.theme.terminal.fontFamily || "Fira Mono",
+                fontFamily: window.theme.terminal.fontFamily || "Ubuntu Sans Mono",
                 fontSize: Terminal.clampFontSize(this.defaultFontSize + Terminal.zoom),
                 fontWeight: window.theme.terminal.fontWeight || "normal",
                 fontWeightBold: window.theme.terminal.fontWeightBold || "bold",

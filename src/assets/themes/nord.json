@@ -27,7 +27,7 @@
         "font_main_light": "United Sans Light"
     },
     "terminal": {
-        "fontFamily": "Fira Mono",
+        "fontFamily": "Ubuntu Sans Mono",
         "cursorStyle": "block",
         "foreground": "#D8DEE9",
         "background": "#2E3440",

@@ -94,9 +94,17 @@ window._loadTheme = theme => {
     }
 
     // Load fonts
-    let mainFont = new FontFace(theme.cssvars.font_main, `url("${path.join(fontsDir, theme.cssvars.font_main.toLowerCase().replace(/ /g, '_')+'.woff2').replace(/\\/g, '/')}")`);
-    let lightFont = new FontFace(theme.cssvars.font_main_light, `url("${path.join(fontsDir, theme.cssvars.font_main_light.toLowerCase().replace(/ /g, '_')+'.woff2').replace(/\\/g, '/')}")`);
-    let termFont = new FontFace(theme.terminal.fontFamily, `url("${path.join(fontsDir, theme.terminal.fontFamily.toLowerCase().replace(/ /g, '_')+'.woff2').replace(/\\/g, '/')}")`);
+    const loadFont = family => {
+        const base = path.join(fontsDir, family.toLowerCase().replace(/ /g, '_'));
+        // Ubuntu Sans Mono ships as its original variable TrueType file, since converting it would require renaming under its licence
+        if (!fs.existsSync(base+'.woff2') && fs.existsSync(base+'.ttf')) {
+            return new FontFace(family, `url("${(base+'.ttf').replace(/\\/g, '/')}")`, {weight: "100 700"});
+        }
+        return new FontFace(family, `url("${(base+'.woff2').replace(/\\/g, '/')}")`);
+    };
+    let mainFont = loadFont(theme.cssvars.font_main);
+    let lightFont = loadFont(theme.cssvars.font_main_light);
+    let termFont = loadFont(theme.terminal.fontFamily);
 
     document.fonts.add(mainFont);
     document.fonts.load("12px "+theme.cssvars.font_main);
