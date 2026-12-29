@@ -24,9 +24,6 @@ class HardwareInspector {
         this.parent.append(this._element);
 
         this.updateInfo();
-        this.infoUpdater = setInterval(() => {
-            this.updateInfo();
-        }, 20000);
     }
     updateInfo() {
         window.si.system().then(d => {

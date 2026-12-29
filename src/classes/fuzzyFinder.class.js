@@ -107,7 +107,7 @@ class FuzzyFinder {
          }
          let html = "";
          results.forEach((file, i) => {
-             html += `<li id="fuzzyFinderMatch-${i}" class="${(i === 0) ? 'fuzzyFinderMatchSelected' : ''}" onclick="document.querySelector('li.fuzzyFinderMatchSelected').removeAttribute('class');document.getElementById('fuzzyFinderMatch-${i}').setAttribute('class', 'fuzzyFinderMatchSelected')">${file.name}</li>`;
+             html += `<li id="fuzzyFinderMatch-${i}" class="${(i === 0) ? 'fuzzyFinderMatchSelected' : ''}" onclick="document.querySelector('li.fuzzyFinderMatchSelected').removeAttribute('class');document.getElementById('fuzzyFinderMatch-${i}').setAttribute('class', 'fuzzyFinderMatchSelected')">${window._escapeHtml(file.name)}</li>`;
         });
         if (results.length !== 5) {
             for (let i = results.length; i < 5; i++) {
@@ -115,17 +115,20 @@ class FuzzyFinder {
             }
         }
         this.results.innerHTML = html;
+        this.matches = results;
       }
       submit() {
-         let file = document.querySelector("li.fuzzyFinderMatchSelected").innerText;
-         if (file === "No results" || file.length <= 0) {
+         let selected = document.querySelector("li.fuzzyFinderMatchSelected");
+         let file = selected && selected.id ? this.matches[Number(selected.id.slice(17))] : null;
+         if (!file) {
              this.disp.close();
              return;
         }
-        
-        let filePath = path.resolve(window.fsDisp.dirpath, file);
-        
-          window.term[window.currentTerm].write(`'${filePath}'`);
+
+        let filePath = path.resolve(window.fsDisp.dirpath, file.name);
+        let quoted = filePath.includes("'") ? window.fsDisp.quote(filePath) : `'${filePath}'`;
+
+          window.term[window.currentTerm].write(quoted);
           this.disp.close();
      }
 }

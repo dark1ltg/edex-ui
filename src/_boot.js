@@ -46,7 +46,10 @@ ipc.on("app-info", e => {
         userData: app.getPath("userData"),
         version: app.getVersion(),
         argv: process.argv,
-        ttyToken: tty ? tty.token : null
+        ttyToken: tty ? tty.token : null,
+        ttyPort: tty ? tty.port : null,
+        cwd: startup.cwd,
+        notices: startup.notices
     };
 });
 ipc.handle("app-command", async (e, command, arg) => {
@@ -69,23 +72,47 @@ ipc.handle("app-command", async (e, command, arg) => {
         case "openExternal":
             if (/^https?:\/\//i.test(arg)) return shell.openExternal(arg);
             return;
-        case "registerShortcuts":
-            electron.globalShortcut.unregisterAll();
-            arg.forEach((trigger, index) => {
-                try {
-                    electron.globalShortcut.register(trigger, () => {
-                        if (!e.sender.isDestroyed()) e.sender.send("shortcut", index);
-                    });
-                } catch (err) {
-                    signale.warn(`Invalid shortcut "${trigger}": ${err.message}`);
-                }
-            });
-            return;
-        case "unregisterShortcuts": return electron.globalShortcut.unregisterAll();
     }
 });
 
 var win, tty, extraTtys;
+// Effective startup values after any fallbacks; settings.json is left untouched
+const startup = {cwd: null, notices: []};
+const defaultShell = (process.platform === "win32") ? "powershell.exe" : "bash";
+
+function startupNotice(message) {
+    signale.warn(message);
+    startup.notices.push(message);
+}
+
+// Binds the preferred port, or any free one if it is taken or invalid
+function listenLocal(port) {
+    const http = require("http");
+    const attempt = p => new Promise((resolve, reject) => {
+        const server = http.createServer();
+        server.once("error", reject);
+        try {
+            server.listen(p, "127.0.0.1", () => {
+                server.removeListener("error", reject);
+                resolve(server);
+            });
+        } catch (e) {
+            reject(e);
+        }
+    });
+    return attempt(Number(port)).catch(e => {
+        startupNotice(`Port ${port} is unavailable (${e.code || e.message}), using a free port instead.`);
+        return attempt(0);
+    });
+}
+
+function isDirectory(dir) {
+    try {
+        return fs.statSync(dir).isDirectory();
+    } catch (e) {
+        return false;
+    }
+}
 const settingsFile = path.join(electron.app.getPath("userData"), "settings.json");
 const shortcutsFile = path.join(electron.app.getPath("userData"), "shortcuts.json");
 const lastWindowStateFile = path.join(electron.app.getPath("userData"), "lastWindowState.json");
@@ -116,12 +143,13 @@ try {
 // Create default settings file
 if (!fs.existsSync(settingsFile)) {
     fs.writeFileSync(settingsFile, JSON.stringify({
-        shell: (process.platform === "win32") ? "powershell.exe" : "bash",
+        shell: defaultShell,
         shellArgs: '',
-        cwd: electron.app.getPath("userData"),
+        cwd: app.getPath("home"),
         keyboard: "en-US",
         theme: "tron",
         termFontSize: 15,
+        termScrollback: 1500,
         audio: true,
         audioVolume: 1.0,
         disableFeedbackAudio: false,
@@ -135,11 +163,18 @@ if (!fs.existsSync(settingsFile)) {
         excludeThreadsFromToplist: true,
         hideDotfiles: false,
         fsListView: false,
+        disableGlobe: false,
         experimentalGlobeFeatures: false,
         experimentalFeatures: false
     }, "", 4));
     signale.info(`Default settings written to ${settingsFile}`);
 }
+const terminalShortcuts = [
+    { type: "app", trigger: "Ctrl+Shift+G", action: "TERM_SEARCH", enabled: true },
+    { type: "app", trigger: "Ctrl+=", action: "ZOOM_IN", enabled: true },
+    { type: "app", trigger: "Ctrl+-", action: "ZOOM_OUT", enabled: true },
+    { type: "app", trigger: "Ctrl+0", action: "ZOOM_RESET", enabled: true }
+];
 // Create default shortcuts file
 if (!fs.existsSync(shortcutsFile)) {
     fs.writeFileSync(shortcutsFile, JSON.stringify([
@@ -151,6 +186,7 @@ if (!fs.existsSync(shortcutsFile)) {
         { type: "app", trigger: "Ctrl+Shift+S", action: "SETTINGS", enabled: true },
         { type: "app", trigger: "Ctrl+Shift+K", action: "SHORTCUTS", enabled: true },
         { type: "app", trigger: "Ctrl+Shift+F", action: "FUZZY_SEARCH", enabled: true },
+        ...terminalShortcuts,
         { type: "app", trigger: "Ctrl+Shift+L", action: "FS_LIST_VIEW", enabled: true },
         { type: "app", trigger: "Ctrl+Shift+H", action: "FS_DOTFILES", enabled: true },
         { type: "app", trigger: "Ctrl+Shift+P", action: "KB_PASSMODE", enabled: true },
@@ -159,6 +195,21 @@ if (!fs.existsSync(shortcutsFile)) {
         { type: "shell", trigger: "Ctrl+Shift+Alt+Space", action: "fastfetch", linebreak: true, enabled: false }
     ], "", 4));
     signale.info(`Default keymap written to ${shortcutsFile}`);
+} else {
+    // Add shortcuts introduced after this keymap was created, without taking over keys already in use
+    try {
+        const keymap = JSON.parse(fs.readFileSync(shortcutsFile, "utf-8"));
+        const missing = terminalShortcuts.filter(cut => !keymap.some(k => k.action === cut.action));
+        if (missing.length > 0) {
+            missing.forEach(cut => {
+                const taken = keymap.some(k => String(k.trigger).toLowerCase() === cut.trigger.toLowerCase());
+                keymap.push(Object.assign({}, cut, {enabled: !taken}));
+            });
+            fs.writeFileSync(shortcutsFile, JSON.stringify(keymap, "", 4));
+        }
+    } catch (e) {
+        signale.warn(`Could not update ${shortcutsFile}: ${e.message}`);
+    }
 }
 //Create default window state file
 if(!fs.existsSync(lastWindowStateFile)) {
@@ -271,6 +322,18 @@ function createWindow(settings) {
         win.setSize(960, 540);
     });
 
+    // Let the frontend pause its work while the window can't be seen
+    const setHidden = hidden => {
+        Terminal.paused = hidden;
+        if (!win.isDestroyed()) win.webContents.send("window-hidden", hidden);
+    };
+    win.on("minimize", () => setHidden(true));
+    win.on("hide", () => setHidden(true));
+    win.on("restore", () => setHidden(false));
+    win.on("show", () => setHidden(false));
+    win.on("focus", () => { if (Terminal.paused) setHidden(false); });
+    win.webContents.on("did-finish-load", () => setHidden(win.isMinimized()));
+
     win.loadFile(path.join(__dirname, 'ui.html'));
 
     signale.complete("Frontend window created!");
@@ -286,32 +349,54 @@ function createWindow(settings) {
 
 app.on('ready', async () => {
     signale.pending(`Loading settings file...`);
-    let settings = require(settingsFile);
+    let settings = Object.assign({}, require(settingsFile));
     signale.pending(`Resolving shell path...`);
-    settings.shell = await which(settings.shell).catch(e => { throw(e) });
+    const configuredShell = settings.shell;
+    settings.shell = configuredShell ? await which(configuredShell, {nothrow: true}) : null;
+    if (!settings.shell) {
+        const fallbacks = (process.platform === "win32")
+            ? [defaultShell, process.env.COMSPEC, "cmd.exe"]
+            : [defaultShell, process.env.SHELL, "/bin/sh"];
+        for (const candidate of fallbacks.filter(Boolean)) {
+            settings.shell = await which(candidate, {nothrow: true});
+            if (settings.shell) break;
+        }
+        if (!settings.shell) throw new Error(`Could not find shell "${configuredShell}" or a default shell.`);
+        // Arguments meant for the missing shell may not suit the fallback
+        settings.shellArgs = '';
+        startupNotice(`Shell "${configuredShell}" was not found, using ${settings.shell} instead.`);
+    }
     signale.info(`Shell found at ${settings.shell}`);
     signale.success(`Settings loaded!`);
 
-    if (!require("fs").existsSync(settings.cwd)) throw new Error("Configured cwd path does not exist.");
+    if (!isDirectory(settings.cwd)) {
+        startupNotice(`Start folder "${settings.cwd}" does not exist, using ${app.getPath("home")} instead.`);
+        settings.cwd = app.getPath("home");
+    }
+    startup.cwd = settings.cwd;
 
     // See #366
-    let cleanEnv = await require("shell-env").shellEnv(settings.shell).catch(e => { throw e; });
+    let cleanEnv = await require("shell-env").shellEnv(settings.shell).catch(e => {
+        signale.warn(`Could not read the shell environment, using the current one: ${e.message || e}`);
+        return Object.assign({}, process.env);
+    });
 
     Object.assign(cleanEnv, {
         TERM: "xterm-256color",
         COLORTERM: "truecolor",
         TERM_PROGRAM: "eDEX-UI",
         TERM_PROGRAM_VERSION: app.getVersion()
-    }, settings.env);
+    }, (settings.env && typeof settings.env === "object") ? settings.env : {});
 
-    signale.pending(`Creating new terminal process on port ${settings.port || '3000'}`);
+    const mainServer = await listenLocal(settings.port || 3000);
+    signale.pending(`Creating new terminal process on port ${mainServer.address().port}`);
     tty = new Terminal({
         role: "server",
         shell: settings.shell,
         params: settings.shellArgs || '',
         cwd: settings.cwd,
         env: cleanEnv,
-        port: settings.port || 3000
+        server: mainServer
     });
     signale.success(`Terminal back-end initialized!`);
     tty.onclosed = (code, signal) => {
@@ -339,14 +424,13 @@ app.on('ready', async () => {
 
     // Support for more terminals, used for creating tabs (currently limited to 4 extra terms)
     extraTtys = {};
-    let basePort = settings.port || 3000;
-    basePort = Number(basePort) + 2;
+    let basePort = Number(settings.port || 3000) + 2;
 
     for (let i = 0; i < 4; i++) {
         extraTtys[basePort+i] = null;
     }
 
-    ipc.on("ttyspawn", (e, arg) => {
+    ipc.on("ttyspawn", async (e, arg) => {
         let port = null;
         Object.keys(extraTtys).forEach(key => {
             if (extraTtys[key] === null && port === null) {
@@ -359,21 +443,33 @@ app.on('ready', async () => {
             signale.error("TTY spawn denied (Reason: exceeded max TTYs number)");
             e.sender.send("ttyspawn-reply", "ERROR: max number of ttys reached");
         } else {
-            signale.pending(`Creating new TTY process on port ${port}`);
-            let term = new Terminal({
-                role: "server",
-                shell: settings.shell,
-                params: settings.shellArgs || '',
-                cwd: tty.tty._cwd || settings.cwd,
-                env: cleanEnv,
-                port: port
-            });
+            const slot = port;
+            let term, server;
+            try {
+                server = await listenLocal(slot);
+                port = server.address().port;
+                signale.pending(`Creating new TTY process on port ${port}`);
+                term = new Terminal({
+                    role: "server",
+                    shell: settings.shell,
+                    params: settings.shellArgs || '',
+                    cwd: isDirectory(tty.tty._cwd) ? tty.tty._cwd : settings.cwd,
+                    env: cleanEnv,
+                    server
+                });
+            } catch (err) {
+                if (server) server.close();
+                extraTtys[slot] = null;
+                signale.error(`TTY spawn failed: ${err.message || err}`);
+                e.sender.send("ttyspawn-reply", "ERROR: could not start terminal");
+                return;
+            }
             signale.success(`New terminal back-end initialized at ${port}`);
             term.onclosed = (code, signal) => {
                 term.ondisconnected = () => {};
                 term.closeServer();
                 signale.complete(`TTY exited at ${port}`, code, signal);
-                extraTtys[term.port] = null;
+                extraTtys[slot] = null;
                 term = null;
             };
             term.onopened = pid => {
@@ -384,11 +480,11 @@ app.on('ready', async () => {
                 term.onclosed = () => {};
                 term.close();
                 term.closeServer();
-                extraTtys[term.port] = null;
+                extraTtys[slot] = null;
                 term = null;
             };
 
-            extraTtys[port] = term;
+            extraTtys[slot] = term;
             e.sender.send("ttyspawn-reply", "SUCCESS: "+port, term.token);
         }
     });

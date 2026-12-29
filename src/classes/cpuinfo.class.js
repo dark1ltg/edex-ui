@@ -92,7 +92,8 @@ class Cpuinfo {
             }
 
             for (var i = 0; i < 2; i++) {
-                this.charts[i].streamTo(document.getElementById(`mod_cpuinfo_canvas_${i}`), 500);
+                this.charts[i].streamTo(document.getElementById(`mod_cpuinfo_canvas_${i}`), 1000);
+                if (window.isHidden) this.charts[i].stop();
             }
 
             // Init updater
@@ -100,21 +101,21 @@ class Cpuinfo {
             this.updateCPUload();
             if (process.platform !== "win32") {this.updateCPUtemp();}
             this.updatingCPUspeed = false;
-            this.updateCPUspeed();
+            this.showCPUspeed(data);
             this.updatingCPUtasks = false;
             this.updateCPUtasks();
-            this.loadUpdater = setInterval(() => {
+            this.loadUpdater = window.pollEvery(() => {
                 this.updateCPUload();
-            }, 500);
-            if (process.platform !== "win32") {
-                this.tempUpdater = setInterval(() => {
-                    this.updateCPUtemp();
-                }, 2000);
-            }
-            this.speedUpdater = setInterval(() => {
-                this.updateCPUspeed();
             }, 1000);
-            this.tasksUpdater = setInterval(() => {
+            if (process.platform !== "win32") {
+                this.tempUpdater = window.pollEvery(() => {
+                    this.updateCPUtemp();
+                }, 5000);
+            }
+            this.speedUpdater = window.pollEvery(() => {
+                this.updateCPUspeed();
+            }, 5000);
+            this.tasksUpdater = window.pollEvery(() => {
                 this.updateCPUtasks();
             }, 5000);
         });
@@ -161,14 +162,17 @@ class Cpuinfo {
         if (this.updatingCPUspeed) return;
         this.updatingCPUspeed = true
         window.si.cpu().then(data => {
-            try {
-                document.getElementById("mod_cpuinfo_speed_min").innerText = `${data.speed}GHz`;
-                document.getElementById("mod_cpuinfo_speed_max").innerText = `${data.speedMax}GHz`;
-            } catch(e) {
-                // See above notice
-            }
+            this.showCPUspeed(data);
             this.updatingCPUspeed = false;
         });
+    }
+    showCPUspeed(data) {
+        try {
+            document.getElementById("mod_cpuinfo_speed_min").innerText = `${data.speed}GHz`;
+            document.getElementById("mod_cpuinfo_speed_max").innerText = `${data.speedMax}GHz`;
+        } catch(e) {
+            // See above notice
+        }
     }
     updateCPUtasks() {
         if (this.updatingCPUtasks) return;

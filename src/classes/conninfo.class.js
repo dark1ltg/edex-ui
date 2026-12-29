@@ -57,7 +57,7 @@ class Conninfo {
 
         // Init updater
         this.updateInfo();
-        this.infoUpdater = setInterval(() => {
+        this.infoUpdater = window.pollEvery(() => {
             this.updateInfo();
         }, 1000);
     }

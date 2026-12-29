@@ -98,6 +98,13 @@ class Terminal {
 
             let themeColor = `rgb(${window.theme.r}, ${window.theme.g}, ${window.theme.b})`;
 
+            this.defaultFontSize = Number(window.theme.terminal.fontSize || window.settings.termFontSize) || 15;
+            const scrollback = Number(window.settings.termScrollback ?? 1500);
+            const openLink = (e, uri) => {
+                if (this.term.hasSelection() || !/^https?:\/\//i.test(uri)) return;
+                appCommand("openExternal", uri);
+            };
+
             this.term = new this.xTerm({
                 cols: 80,
                 rows: 24,
@@ -105,12 +112,13 @@ class Terminal {
                 cursorStyle: window.theme.terminal.cursorStyle || "block",
                 allowTransparency: window.theme.terminal.allowTransparency || false,
                 fontFamily: window.theme.terminal.fontFamily || "Fira Mono",
-                fontSize: window.theme.terminal.fontSize || window.settings.termFontSize || 15,
+                fontSize: Terminal.clampFontSize(this.defaultFontSize + Terminal.zoom),
                 fontWeight: window.theme.terminal.fontWeight || "normal",
                 fontWeightBold: window.theme.terminal.fontWeightBold || "bold",
                 letterSpacing: window.theme.terminal.letterSpacing || 0,
                 lineHeight: window.theme.terminal.lineHeight || 1,
-                scrollback: 1500,
+                scrollback: Number.isFinite(scrollback) ? Math.min(100000, Math.max(0, Math.floor(scrollback))) : 1500,
+                linkHandler: {activate: openLink},
                 allowProposedApi: true, // Required by the ligatures addon
                 theme: {
                     foreground: window.theme.terminal.foreground,
@@ -139,6 +147,7 @@ class Terminal {
             });
             let fitAddon = new FitAddon();
             this.term.loadAddon(fitAddon);
+            this.term.loadAddon(new (require("@xterm/addon-web-links").WebLinksAddon)(openLink));
             let parent = document.getElementById(opts.parentId);
             this.term.open(parent);
             let ligaturesAddon = new LigaturesAddon();
@@ -214,7 +223,7 @@ class Terminal {
                 }
 
                 // See #397
-                if (!window.settings.experimentalGlobeFeatures) return;
+                if (!window.settings.experimentalGlobeFeatures || !window.mods.globe || window.isHidden) return;
                 let ips = e.data.match(/((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)/g);
                 if (ips !== null && ips.length >= 1) {
                     ips = ips.filter((val, index, self) => { return self.indexOf(val) === index; });
@@ -274,7 +283,7 @@ class Terminal {
                 // if (d === 120) y = 1;
                 if (d === 256) x = 2;
 
-                if (window.settings.termFontSize < 15) y = y - 1;
+                if (this.term.options.fontSize < 15) y = y - 1;
 
                 cols = cols+x;
                 rows = rows+y;
@@ -282,6 +291,33 @@ class Terminal {
                 if (this.term.cols !== cols || this.term.rows !== rows) {
                     this.resize(cols, rows);
                 }
+            };
+
+            this.applyZoom = () => {
+                this.term.options.fontSize = Terminal.clampFontSize(this.defaultFontSize + Terminal.zoom);
+                this.fit();
+            };
+
+            // Loaded on first use
+            this.getSearch = () => {
+                if (!this.search) {
+                    this.search = new (require("@xterm/addon-search").SearchAddon)({highlightLimit: 1000});
+                    this.term.loadAddon(this.search);
+                    const hex = (c, fallback) => { try { return color(c).hex(); } catch (e) { return fallback; } };
+                    const accent = hex(themeColor, "#aacfd1");
+                    const bg = hex(window.theme.terminal.background, "#000000");
+                    this.searchOptions = {
+                        decorations: {
+                            matchBackground: color(bg).mix(color(accent), 0.3).hex(),
+                            matchBorder: accent,
+                            matchOverviewRuler: accent,
+                            activeMatchBackground: color(bg).mix(color(accent), 0.55).hex(),
+                            activeMatchBorder: accent,
+                            activeMatchColorOverviewRuler: accent
+                        }
+                    };
+                }
+                return this.search;
             };
 
             this.resize = (cols, rows) => {
@@ -318,7 +354,7 @@ class Terminal {
             this.Ipc = require("electron").ipcMain;
 
             this.renderer = null;
-            this.port = opts.port || 3000;
+            this.port = opts.server.address().port;
             this.token = require("crypto").randomBytes(24).toString("hex");
 
             this._closed = false;
@@ -380,6 +416,7 @@ class Terminal {
             this._nextTickUpdateTtyCWD = false;
             this._nextTickUpdateProcess = false;
             this._tick = setInterval(() => {
+                if (Terminal.paused) return;
                 if (this._nextTickUpdateTtyCWD && this._disableCWDtracking === false) {
                     this._nextTickUpdateTtyCWD = false;
                     this._getTtyCWD(this.tty).then(cwd => {
@@ -443,8 +480,7 @@ class Terminal {
             });
 
             this.wss = new this.Websocket({
-                host: "127.0.0.1",
-                port: Number(this.port),
+                server: opts.server,
                 clientTracking: true,
                 verifyClient: info => {
                     if (info.req.headers["sec-websocket-protocol"] !== this.token || this.wss.clients.size >= 1) {
@@ -504,6 +540,8 @@ class Terminal {
             this.closeServer = () => {
                 this.wss.clients.forEach(client => client.close());
                 this.wss.close();
+                opts.server.close();
+                opts.server.closeAllConnections();
             };
 
             this.close = () => {
@@ -516,6 +554,10 @@ class Terminal {
         }
     }
 }
+
+Terminal.zoom = 0;
+Terminal.paused = false;
+Terminal.clampFontSize = size => Math.min(60, Math.max(6, size));
 
 module.exports = {
     Terminal

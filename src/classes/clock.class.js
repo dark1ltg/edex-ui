@@ -14,7 +14,7 @@ class Clock {
         this.lastTime = new Date();
 
         this.updateClock();
-        this.updater = setInterval(() => {
+        this.updater = window.pollEvery(() => {
             this.updateClock();
         }, 1000);
     }

@@ -38,11 +38,11 @@ class Sysinfo {
 
         this.updateDate();
         this.updateUptime();
-        this.uptimeUpdater = setInterval(() => {
+        this.uptimeUpdater = window.pollEvery(() => {
             this.updateUptime();
         }, 60000);
         this.updateBattery();
-        this.batteryUpdater = setInterval(() => {
+        this.batteryUpdater = window.pollEvery(() => {
             this.updateBattery();
         }, 3000);
     }

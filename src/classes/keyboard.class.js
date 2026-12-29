@@ -44,6 +44,7 @@ class Keyboard {
             });
 
             let cat = mods.join("");
+            if (!this._shortcuts[cat]) return;
             
             if (cut.type === "app" && cut.action === "TAB_X" && cut.trigger === "X") {
                 for (let i = 1; i <= 5; i++) {

@@ -50,7 +50,7 @@ class Modal {
             ${this.type === "custom" ? options.html : "<h5>"+this.message+"</h5>"}
             <div>`;
             buttons.forEach(b => {
-                DOMstring += `<button onclick="${b.action}">${b.label}</button>`;
+                DOMstring += (typeof b.action === "function") ? `<button>${b.label}</button>` : `<button onclick="${b.action}">${b.label}</button>`;
             });
         DOMstring += `</div>
         </div>`;
@@ -86,6 +86,9 @@ class Modal {
         let tmp = document.createElement("div");
         tmp.innerHTML = DOMstring;
         let element = tmp.firstChild;
+        element.lastElementChild.querySelectorAll(":scope > button").forEach((button, i) => {
+            if (typeof buttons[i].action === "function") button.addEventListener("click", buttons[i].action);
+        });
 
         element.addEventListener("mousedown", () => {
             this.focus();

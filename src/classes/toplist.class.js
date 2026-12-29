@@ -15,7 +15,7 @@ class Toplist {
         this.currentlyUpdating = false;
 
         this.updateList();
-        this.listUpdater = setInterval(() => {
+        this.listUpdater = window.pollEvery(() => {
             this.updateList();
         }, 2000);
     }
@@ -169,7 +169,7 @@ class Toplist {
                     }
                 });
 
-                if (removed) clearInterval(updateInterval);
+                if (removed) updateInterval.stop();
                 else {
                     document.querySelectorAll("#processList > tr").forEach(el => {
                         el.remove();
@@ -216,7 +216,7 @@ class Toplist {
             },
             () => {
                 removed = true;
-                //clearInterval(updateInterval);
+                //updateInterval.stop();
             }
         );
 
@@ -237,7 +237,10 @@ class Toplist {
         updateProcessList();
         window.keyboard.attach();
         window.term[window.currentTerm].term.focus();
-        var updateInterval = setInterval(updateProcessList, 1000);
+        var updateInterval = window.pollEvery(() => {
+            if (removed) updateInterval.stop();
+            else updateProcessList();
+        }, 1000);
     }
 }
 

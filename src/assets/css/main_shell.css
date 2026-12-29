@@ -133,3 +133,56 @@ div#main_shell_innercontainer pre#terminal4 {
 .xterm .xterm-scrollable-element > .shadow {
     display: none !important;
 }
+
+div#terminalSearch {
+    position: absolute;
+    top: 5vh;
+    right: 2vh;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 0.6vh;
+    padding: 0.6vh 0.8vh;
+    background: var(--color_light_black);
+    border: 0.18vh solid rgba(var(--color_r), var(--color_g), var(--color_b), 0.5);
+    font-family: var(--font_main);
+    font-size: 1.5vh;
+}
+
+div#terminalSearch input {
+    width: 22vh;
+    padding: 0.3vh 0.5vh;
+    background: transparent;
+    color: inherit;
+    border: none;
+    border-bottom: 0.1vh solid rgba(var(--color_r), var(--color_g), var(--color_b), 0.5);
+    outline: none;
+    font-family: var(--font_mono);
+    font-size: inherit;
+    user-select: text;
+}
+
+div#terminalSearch input::placeholder {
+    color: rgba(var(--color_r), var(--color_g), var(--color_b), 0.5);
+}
+
+div#terminalSearch span {
+    min-width: 8vh;
+    text-align: center;
+    white-space: nowrap;
+    opacity: 0.8;
+}
+
+div#terminalSearch button {
+    padding: 0.2vh 0.6vh;
+    background: transparent;
+    color: inherit;
+    border: 0.1vh solid rgba(var(--color_r), var(--color_g), var(--color_b), 0.5);
+    font-size: inherit;
+    cursor: pointer;
+}
+
+div#terminalSearch button:hover {
+    background: rgb(var(--color_r), var(--color_g), var(--color_b));
+    color: var(--color_light_black);
+}

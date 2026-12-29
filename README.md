@@ -130,6 +130,13 @@ The script will minify the source code, recompile native dependencies and create
 #### Getting the bleeding edge
 If you're interested in running the latest in-development version but don't want to compile source code yourself, you can get pre-built binaries on [GitHub Actions](https://github.com/dark1ltg/edex-ui/actions): click the latest commits, and download the artifacts bundle for your OS.
 
+## Terminal controls
+
+- Click a link in the terminal to open it in your browser.
+- `Ctrl+Shift+G` searches the terminal output. `Enter` and `Shift+Enter` move between matches, and `Esc` closes the search.
+- `Ctrl+=` and `Ctrl+-` change the terminal text size, and `Ctrl+0` resets it.
+- `Ctrl+Shift+S` opens settings, where `termScrollback` sets how many lines are kept and `disableGlobe` turns off the globe.
+
 ## Credits
 eDEX-UI's source code was primarily written by me, [Squared](https://github.com/GitSquared). If you want to get in touch with me or find other projects I'm involved in, check out [my website](https://gaby.dev).
 

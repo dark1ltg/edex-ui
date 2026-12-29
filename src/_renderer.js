@@ -14,7 +14,7 @@ window._escapeHtml = text => {
     return text.replace(/[&<>"']/g, m => {return map[m];});
 };
 window._encodePathURI = uri => {
-    return encodeURI(uri).replace(/#/g, "%23");
+    return encodeURI(uri).replace(/#/g, "%23").replace(/\?/g, "%3F");
 };
 window._purifyCSS = str => {
     if (typeof str === "undefined") return "";
@@ -167,28 +167,76 @@ async function waitForFonts() {
 // A proxy function used to add multithreading to systeminformation calls - see backend process manager @ _multithread.js
 function initSystemInformationProxy() {
     let nextId = 0;
+    // How long a reading may be reused, so panels asking for the same data share one scan
+    const reuseFor = {processes: 900, system: Infinity, chassis: Infinity};
+    const shared = {};
+
+    const call = (prop, args) => new Promise((resolve, reject) => {
+        let id = nextId++;
+        ipc.once("systeminformation-reply-"+id, (e, res) => resolve(res));
+        ipc.send("systeminformation-call", prop, id, ...args);
+    });
 
     window.si = new Proxy({}, {
         apply: () => {throw new Error("Cannot use sysinfo proxy directly as a function")},
         set: () => {throw new Error("Cannot set a property on the sysinfo proxy")},
         get: (target, prop, receiver) => {
             return function(...args) {
-                let callback = (typeof args[args.length - 1] === "function") ? true : false;
+                let callback = (typeof args[args.length - 1] === "function") ? args.pop() : null;
+                let result;
 
-                return new Promise((resolve, reject) => {
-                    let id = nextId++;
-                    ipc.once("systeminformation-reply-"+id, (e, res) => {
-                        if (callback) {
-                            args[args.length - 1](res);
-                        }
-                        resolve(res);
-                    });
-                    ipc.send("systeminformation-call", prop, id, ...args);
-                });
+                if (reuseFor[prop] && args.length === 0) {
+                    let entry = shared[prop];
+                    if (!entry || Date.now() - entry.done > reuseFor[prop]) {
+                        entry = shared[prop] = {done: Infinity};
+                        entry.result = call(prop, args).then(res => {
+                            entry.done = Date.now();
+                            return res;
+                        });
+                    }
+                    // Callers may sort or modify their copy
+                    result = entry.result.then(res => structuredClone(res));
+                } else {
+                    result = call(prop, args);
+                }
+                if (callback) result.then(callback);
+                return result;
             };
         }
     });
 }
+
+// Periodic work that stops while the window is hidden and catches up when it returns
+window.isHidden = false;
+const pollers = new Set();
+window.pollEvery = (fn, ms) => {
+    const poller = {fn, missed: false};
+    poller.id = setInterval(() => {
+        if (window.isHidden) poller.missed = true;
+        else fn();
+    }, ms);
+    poller.stop = () => {
+        clearInterval(poller.id);
+        pollers.delete(poller);
+    };
+    pollers.add(poller);
+    return poller;
+};
+ipc.on("window-hidden", (e, hidden) => {
+    if (hidden === window.isHidden) return;
+    window.isHidden = hidden;
+    Object.values(window.mods || {}).forEach(mod => {
+        (mod.charts || []).forEach(chart => hidden ? chart.stop() : chart.start());
+    });
+    if (hidden) return;
+    pollers.forEach(poller => {
+        if (poller.missed) {
+            poller.missed = false;
+            poller.fn();
+        }
+    });
+    if (window.mods && window.mods.globe) window.mods.globe.resume();
+});
 
 // Init audio
 window.audioManager = new AudioManager();
@@ -418,7 +466,7 @@ async function initUI() {
 
     // Right column
     window.mods.netstat = new Netstat("mod_column_right");
-    window.mods.globe = new LocationGlobe("mod_column_right");
+    if (!window.settings.disableGlobe) window.mods.globe = new LocationGlobe("mod_column_right");
     window.mods.conninfo = new Conninfo("mod_column_right");
 
     // Fade-in animations
@@ -466,7 +514,7 @@ async function initUI() {
         0: new Terminal({
             role: "client",
             parentId: "terminal0",
-            port: window.settings.port || 3000,
+            port: appInfo.ttyPort,
             token: appInfo.ttyToken
         })
     };
@@ -476,9 +524,19 @@ async function initUI() {
     };
     // Prevent losing hardware keyboard focus on the terminal when using touch keyboard
     window.onmouseup = e => {
+        if (window.activeTerminalSearch && Object.keys(window.modals).length === 0) {
+            // The search bar stays open, but clicking the terminal hands typing back to it
+            if (window.activeTerminalSearch.bar.contains(e.target)) {
+                window.keyboard.detach();
+                window.activeTerminalSearch.input.focus();
+                return;
+            }
+            window.keyboard.attach();
+        }
         if (window.keyboard.linkedToTerm) window.term[window.currentTerm].term.focus();
     };
     window.term[0].term.writeln("\033[1m"+`Welcome to eDEX-UI v${appInfo.version} - Electron v${process.versions.electron}`+"\033[0m");
+    appInfo.notices.forEach(notice => window.term[0].term.writeln("\033[33m"+notice+"\033[0m"));
 
     await _delay(100);
 
@@ -535,6 +593,10 @@ window.focusShellTab = number => {
         window.term[number].fit();
         window.term[number].term.focus();
         window.term[number].resendCWD();
+        if (window.activeTerminalSearch) {
+            window.activeTerminalSearch.retarget();
+            window.keyboard.attach();
+        }
 
         window.fsDisp.followTab();
     } else if (number > 0 && number <= 4 && window.term[number] !== null && typeof window.term[number] !== "object") {
@@ -560,8 +622,10 @@ window.focusShellTab = number => {
                     document.getElementById("shell_tab"+number).innerHTML = "<p>EMPTY</p>";
                     document.getElementById("terminal"+number).innerHTML = "";
                     ipc.removeAllListeners("terminal_channel-"+port);
-                    window.term[number].term.dispose();
+                    const closing = window.term[number];
                     delete window.term[number];
+                    if (window.activeTerminalSearch && window.activeTerminalSearch.target === closing) window.activeTerminalSearch.clear();
+                    closing.term.dispose();
                     window.useAppShortcut("PREVIOUS_TAB");
                 };
 
@@ -583,7 +647,7 @@ window.openSettings = async () => {
     if (document.getElementById("settingsEditor")) return;
 
     // Build lists of available keyboards, themes, monitors
-    let keyboards, themes, monitors, ifaces;
+    let keyboards = "", themes = "", monitors = "", ifaces = "";
     fs.readdirSync(keyboardsDir).forEach(kb => {
         if (!kb.endsWith(".json")) return;
         kb = kb.replace(".json", "");
@@ -602,8 +666,11 @@ window.openSettings = async () => {
     }
     let nets = await window.si.networkInterfaces();
     nets.forEach(net => {
-        if (net.iface !== window.mods.netstat.iface) ifaces += `<option>${net.iface}</option>`;
+        if (net.iface !== window.settings.iface) ifaces += `<option>${net.iface}</option>`;
     });
+    if (document.getElementById("settingsEditor")) return;
+    const envValue = (window.settings.env && typeof window.settings.env === "object") ? JSON.stringify(window.settings.env) : "";
+    const field = key => window._escapeHtml(String(window.settings[key] ?? ""));
 
     // Unlink the tactile keyboard from the terminal emulator to allow filling in the settings fields
     window.keyboard.detach();
@@ -620,27 +687,27 @@ window.openSettings = async () => {
                     <tr>
                         <td>shell</td>
                         <td>The program to run as a terminal emulator</td>
-                        <td><input type="text" id="settingsEditor-shell" value="${window.settings.shell}"></td>
+                        <td><input type="text" id="settingsEditor-shell" value="${field("shell")}"></td>
                     </tr>
                     <tr>
                         <td>shellArgs</td>
                         <td>Arguments to pass to the shell</td>
-                        <td><input type="text" id="settingsEditor-shellArgs" value="${window.settings.shellArgs || ''}"></td>
+                        <td><input type="text" id="settingsEditor-shellArgs" value="${field("shellArgs")}"></td>
                     </tr>
                     <tr>
                         <td>cwd</td>
                         <td>Working Directory to start in</td>
-                        <td><input type="text" id="settingsEditor-cwd" value="${window.settings.cwd}"></td>
+                        <td><input type="text" id="settingsEditor-cwd" value="${field("cwd")}"></td>
                     </tr>
                     <tr>
                         <td>env</td>
-                        <td>Custom shell environment override</td>
-                        <td><input type="text" id="settingsEditor-env" value="${window.settings.env}"></td>
+                        <td>Custom shell environment override, as JSON</td>
+                        <td><input type="text" id="settingsEditor-env" placeholder='{"NAME": "value"}' spellcheck="false" value="${window._escapeHtml(envValue)}"></td>
                     </tr>
                     <tr>
                         <td>username</td>
                         <td>Custom username to display at boot</td>
-                        <td><input type="text" id="settingsEditor-username" value="${window.settings.username}"></td>
+                        <td><input type="text" id="settingsEditor-username" value="${field("username")}"></td>
                     </tr>
                     <tr>
                         <td>keyboard</td>
@@ -664,30 +731,35 @@ window.openSettings = async () => {
                         <td><input type="number" id="settingsEditor-termFontSize" value="${window.settings.termFontSize}"></td>
                     </tr>
                     <tr>
+                        <td>termScrollback</td>
+                        <td>Lines of terminal output kept for scrolling (0 - 100000)</td>
+                        <td><input type="number" id="settingsEditor-termScrollback" min="0" max="100000" value="${window.settings.termScrollback ?? 1500}"></td>
+                    </tr>
+                    <tr>
                         <td>audio</td>
                         <td>Activate audio sound effects</td>
                         <td><select id="settingsEditor-audio">
-                            <option>${window.settings.audio}</option>
+                            <option>${window.settings.audio === true}</option>
                             <option>${!window.settings.audio}</option>
                         </select></td>
                     </tr>
                     <tr>
                         <td>audioVolume</td>
                         <td>Set default volume for sound effects (0.0 - 1.0)</td>
-                        <td><input type="number" id="settingsEditor-audioVolume" value="${window.settings.audioVolume || '1.0'}"></td>
+                        <td><input type="number" id="settingsEditor-audioVolume" value="${window.settings.audioVolume ?? '1.0'}"></td>
                     </tr>
                     <tr>
                         <td>disableFeedbackAudio</td>
                         <td>Disable recurring feedback sound FX (input/output, mostly)</td>
                         <td><select id="settingsEditor-disableFeedbackAudio">
-                            <option>${window.settings.disableFeedbackAudio}</option>
+                            <option>${window.settings.disableFeedbackAudio === true}</option>
                             <option>${!window.settings.disableFeedbackAudio}</option>
                         </select></td>
                     </tr>
                     <tr>
                         <td>port</td>
                         <td>Local port to use for UI-shell connection</td>
-                        <td><input type="number" id="settingsEditor-port" value="${window.settings.port}"></td>
+                        <td><input type="number" id="settingsEditor-port" value="${window.settings.port || 3000}"></td>
                     </tr>
                     <tr>
                         <td>pingAddr</td>
@@ -705,7 +777,7 @@ window.openSettings = async () => {
                         <td>monitor</td>
                         <td>Which monitor to spawn the UI in (defaults to primary display)</td>
                         <td><select id="settingsEditor-monitor">
-                            ${(typeof window.settings.monitor !== "undefined") ? "<option>"+window.settings.monitor+"</option>" : ""}
+                            ${(typeof window.settings.monitor !== "undefined") ? "<option>"+window.settings.monitor+"</option>" : '<option value="">Default</option>'}
                             ${monitors}
                         </select></td>
                     </tr>
@@ -713,7 +785,7 @@ window.openSettings = async () => {
                         <td>nointro</td>
                         <td>Skip the intro boot log and logo${(window.settings.nointroOverride) ? " (Currently overridden by CLI flag)" : ""}</td>
                         <td><select id="settingsEditor-nointro">
-                            <option>${window.settings.nointro}</option>
+                            <option>${window.settings.nointro === true}</option>
                             <option>${!window.settings.nointro}</option>
                         </select></td>
                     </tr>
@@ -721,7 +793,7 @@ window.openSettings = async () => {
                         <td>nocursor</td>
                         <td>Hide the mouse cursor${(window.settings.nocursorOverride) ? " (Currently overridden by CLI flag)" : ""}</td>
                         <td><select id="settingsEditor-nocursor">
-                            <option>${window.settings.nocursor}</option>
+                            <option>${window.settings.nocursor === true}</option>
                             <option>${!window.settings.nocursor}</option>
                         </select></td>
                     </tr>
@@ -729,7 +801,7 @@ window.openSettings = async () => {
                         <td>iface</td>
                         <td>Override the interface used for network monitoring</td>
                         <td><select id="settingsEditor-iface">
-                            <option>${window.mods.netstat.iface}</option>
+                            ${(typeof window.settings.iface === "string") ? "<option>"+field("iface")+"</option>" : '<option value="">Auto</option>'}
                             ${ifaces}
                         </select></td>
                     </tr>
@@ -737,7 +809,7 @@ window.openSettings = async () => {
                         <td>allowWindowed</td>
                         <td>Allow using F11 key to set the UI in windowed mode</td>
                         <td><select id="settingsEditor-allowWindowed">
-                            <option>${window.settings.allowWindowed}</option>
+                            <option>${window.settings.allowWindowed === true}</option>
                             <option>${!window.settings.allowWindowed}</option>
                         </select></td>
                     </tr>
@@ -753,7 +825,7 @@ window.openSettings = async () => {
                         <td>excludeThreadsFromToplist</td>
                         <td>Display threads in the top processes list</td>
                         <td><select id="settingsEditor-excludeThreadsFromToplist">
-                            <option>${window.settings.excludeThreadsFromToplist}</option>
+                            <option>${window.settings.excludeThreadsFromToplist === true}</option>
                             <option>${!window.settings.excludeThreadsFromToplist}</option>
                         </select></td>
                     </tr>
@@ -761,7 +833,7 @@ window.openSettings = async () => {
                         <td>hideDotfiles</td>
                         <td>Hide files and directories starting with a dot in file display</td>
                         <td><select id="settingsEditor-hideDotfiles">
-                            <option>${window.settings.hideDotfiles}</option>
+                            <option>${window.settings.hideDotfiles === true}</option>
                             <option>${!window.settings.hideDotfiles}</option>
                         </select></td>
                     </tr>
@@ -769,15 +841,23 @@ window.openSettings = async () => {
                         <td>fsListView</td>
                         <td>Show files in a more detailed list instead of an icon grid</td>
                         <td><select id="settingsEditor-fsListView">
-                            <option>${window.settings.fsListView}</option>
+                            <option>${window.settings.fsListView === true}</option>
                             <option>${!window.settings.fsListView}</option>
+                        </select></td>
+                    </tr>
+                    <tr>
+                        <td>disableGlobe</td>
+                        <td>Turn off the network globe</td>
+                        <td><select id="settingsEditor-disableGlobe">
+                            <option>${window.settings.disableGlobe === true}</option>
+                            <option>${window.settings.disableGlobe !== true}</option>
                         </select></td>
                     </tr>
                     <tr>
                         <td>experimentalGlobeFeatures</td>
                         <td>Toggle experimental features for the network globe</td>
                         <td><select id="settingsEditor-experimentalGlobeFeatures">
-                            <option>${window.settings.experimentalGlobeFeatures}</option>
+                            <option>${window.settings.experimentalGlobeFeatures === true}</option>
                             <option>${!window.settings.experimentalGlobeFeatures}</option>
                         </select></td>
                     </tr>
@@ -785,7 +865,7 @@ window.openSettings = async () => {
                         <td>experimentalFeatures</td>
                         <td>Toggle Chrome's experimental web features (DANGEROUS)</td>
                         <td><select id="settingsEditor-experimentalFeatures">
-                            <option>${window.settings.experimentalFeatures}</option>
+                            <option>${window.settings.experimentalFeatures === true}</option>
                             <option>${!window.settings.experimentalFeatures}</option>
                         </select></td>
                     </tr>
@@ -807,49 +887,70 @@ window.openSettings = async () => {
     });
 };
 
-window.writeFile = (path) => {
-    fs.writeFile(path, document.getElementById("fileEdit").value, "utf-8", () => {
-        document.getElementById("fedit-status").innerHTML = "<i>File saved.</i>";
-    });
-};
-
 window.writeSettingsFile = () => {
-    window.settings = {
+    const status = document.getElementById("settingsEditorStatus");
+    const envText = document.getElementById("settingsEditor-env").value.trim();
+    let env;
+    if (envText) {
+        try {
+            env = JSON.parse(envText);
+            if (!env || typeof env !== "object" || Array.isArray(env)) throw new Error();
+            Object.keys(env).forEach(key => {
+                if (env[key] === null || typeof env[key] === "object") throw new Error();
+                env[key] = String(env[key]);
+            });
+        } catch (e) {
+            status.innerText = 'Not saved: env must be a JSON object such as {"NAME": "value"}';
+            return;
+        }
+    }
+    const scrollbackText = document.getElementById("settingsEditor-termScrollback").value;
+    const monitor = document.getElementById("settingsEditor-monitor").value;
+    const iface = document.getElementById("settingsEditor-iface").value;
+
+    // Keep any settings the editor doesn't show
+    let saved = {};
+    try { saved = JSON.parse(fs.readFileSync(settingsFile, "utf-8")); } catch (e) {}
+    const overrides = {nointroOverride: window.settings.nointroOverride, nocursorOverride: window.settings.nocursorOverride};
+    window.settings = Object.assign(saved, {
         shell: document.getElementById("settingsEditor-shell").value,
         shellArgs: document.getElementById("settingsEditor-shellArgs").value,
         cwd: document.getElementById("settingsEditor-cwd").value,
-        env: document.getElementById("settingsEditor-env").value,
+        env,
         username: document.getElementById("settingsEditor-username").value,
         keyboard: document.getElementById("settingsEditor-keyboard").value,
         theme: document.getElementById("settingsEditor-theme").value,
         termFontSize: Number(document.getElementById("settingsEditor-termFontSize").value),
+        termScrollback: scrollbackText === "" ? 1500 : Math.min(100000, Math.max(0, Math.floor(Number(scrollbackText)))),
         audio: (document.getElementById("settingsEditor-audio").value === "true"),
         audioVolume: Number(document.getElementById("settingsEditor-audioVolume").value),
         disableFeedbackAudio: (document.getElementById("settingsEditor-disableFeedbackAudio").value === "true"),
         pingAddr: document.getElementById("settingsEditor-pingAddr").value,
         clockHours: Number(document.getElementById("settingsEditor-clockHours").value),
         port: Number(document.getElementById("settingsEditor-port").value),
-        monitor: Number(document.getElementById("settingsEditor-monitor").value),
+        monitor: monitor === "" ? undefined : Number(monitor),
         nointro: (document.getElementById("settingsEditor-nointro").value === "true"),
         nocursor: (document.getElementById("settingsEditor-nocursor").value === "true"),
-        iface: document.getElementById("settingsEditor-iface").value,
+        iface: iface || undefined,
         allowWindowed: (document.getElementById("settingsEditor-allowWindowed").value === "true"),
         forceFullscreen: window.settings.forceFullscreen,
         keepGeometry: (document.getElementById("settingsEditor-keepGeometry").value === "true"),
         excludeThreadsFromToplist: (document.getElementById("settingsEditor-excludeThreadsFromToplist").value === "true"),
         hideDotfiles: (document.getElementById("settingsEditor-hideDotfiles").value === "true"),
         fsListView: (document.getElementById("settingsEditor-fsListView").value === "true"),
+        disableGlobe: (document.getElementById("settingsEditor-disableGlobe").value === "true"),
         experimentalGlobeFeatures: (document.getElementById("settingsEditor-experimentalGlobeFeatures").value === "true"),
         experimentalFeatures: (document.getElementById("settingsEditor-experimentalFeatures").value === "true")
-    };
+    });
 
     Object.keys(window.settings).forEach(key => {
-        if (window.settings[key] === "undefined") {
+        if (window.settings[key] === "undefined" || typeof window.settings[key] === "undefined") {
             delete window.settings[key];
         }
     });
 
     fs.writeFileSync(settingsFile, JSON.stringify(window.settings, "", 4));
+    Object.assign(window.settings, overrides);
     document.getElementById("settingsEditorStatus").innerText = "New values written to settings.json file at "+new Date().toTimeString();
 };
 
@@ -875,6 +976,10 @@ window.openShortcutsHelp = () => {
         "SETTINGS": "Open the settings editor.",
         "SHORTCUTS": "List and edit available keyboard shortcuts.",
         "FUZZY_SEARCH": "Search for entries in the current working directory.",
+        "TERM_SEARCH": "Search the output of the current terminal.",
+        "ZOOM_IN": "Increase the terminal text size.",
+        "ZOOM_OUT": "Decrease the terminal text size.",
+        "ZOOM_RESET": "Reset the terminal text size.",
         "FS_LIST_VIEW": "Toggle between list and grid view in the file browser.",
         "FS_DOTFILES": "Toggle hidden files and directories in the file browser.",
         "KB_PASSMODE": "Toggle the on-screen keyboard's \"Password Mode\", which allows you to safely<br>type sensitive information even if your screen might be recorded (disable visual input feedback).",
@@ -1015,6 +1120,19 @@ window.useAppShortcut = action => {
         case "FUZZY_SEARCH":
             window.activeFuzzyFinder = new FuzzyFinder();
             return true;
+        case "TERM_SEARCH":
+            if (window.activeTerminalSearch) window.activeTerminalSearch.focus();
+            else window.activeTerminalSearch = new TerminalSearch();
+            return true;
+        case "ZOOM_IN":
+        case "ZOOM_OUT":
+        case "ZOOM_RESET": {
+            const base = window.term[0].defaultFontSize;
+            const step = {"ZOOM_IN": 1, "ZOOM_OUT": -1}[action];
+            Terminal.zoom = step ? Terminal.clampFontSize(base + Terminal.zoom + step) - base : 0;
+            Object.values(window.term).forEach(t => { if (t) t.applyZoom(); });
+            return true;
+        }
         case "FS_LIST_VIEW":
             window.fsDisp.toggleListview();
             return true;
@@ -1036,19 +1154,68 @@ window.useAppShortcut = action => {
     }
 };
 
-// Global keyboard shortcuts, registered by the main process
+// Keyboard shortcuts, handled inside the window so they also work on Wayland.
+// Triggers keep the Electron accelerator syntax used in shortcuts.json.
 let shortcutHandlers = [];
-ipc.on("shortcut", (e, index) => {
-    if (shortcutHandlers[index]) shortcutHandlers[index]();
-});
-appCommand("unregisterShortcuts");
+
+function parseShortcut(trigger) {
+    const parts = String(trigger).trim().split("+");
+    let key = parts.pop().toLowerCase();
+    if (key === "" && parts[parts.length - 1] === "") { parts.pop(); key = "+"; }
+    const combo = {ctrl: false, alt: false, shift: false, meta: false, key};
+    for (const part of parts) {
+        switch (part.trim().toLowerCase()) {
+            case "ctrl": case "control": combo.ctrl = true; break;
+            case "alt": case "option": combo.alt = true; break;
+            case "shift": combo.shift = true; break;
+            case "cmd": case "command": case "super": case "meta": combo.meta = true; break;
+            case "cmdorctrl": case "commandorcontrol":
+                if (process.platform === "darwin") combo.meta = true; else combo.ctrl = true;
+                break;
+            default: return null;
+        }
+    }
+    const aliases = {
+        plus: "+", return: "enter", esc: "escape", space: " ", del: "delete", ins: "insert",
+        up: "arrowup", down: "arrowdown", left: "arrowleft", right: "arrowright",
+        numadd: "+", numsub: "-", nummult: "*", numdiv: "/", numdec: "."
+    };
+    combo.key = aliases[key] || key.replace(/^num(\d)$/, "$1");
+    return combo.key ? combo : null;
+}
+
+function matchesShortcut(combo, e, action) {
+    if (e.ctrlKey !== combo.ctrl || e.altKey !== combo.alt || e.metaKey !== combo.meta) return false;
+    const key = e.key.toLowerCase();
+
+    // Zoom in accepts both Ctrl+= and Ctrl++ on any layout
+    if (action === "ZOOM_IN" && (combo.key === "=" || combo.key === "+")) {
+        if (key === "+" || e.code === "NumpadAdd") return true;
+    }
+    if (e.shiftKey !== combo.shift) return false;
+    if (key === combo.key) return true;
+
+    // Fall back to the physical key when modifiers or the layout change the character
+    if (/^[0-9]$/.test(combo.key)) return e.code === "Digit"+combo.key;
+    if (/^[a-z]$/.test(combo.key)) return !/^[a-z]$/.test(key) && e.code === "Key"+combo.key.toUpperCase();
+    return false;
+}
+
+window.addEventListener("keydown", e => {
+    if (!window.term || !window.term[window.currentTerm]) return;
+    const hit = shortcutHandlers.find(s => matchesShortcut(s.combo, e, s.action));
+    if (!hit) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    hit.handler();
+}, true);
 
 window.registerKeyboardShortcuts = () => {
-    let triggers = [];
     shortcutHandlers = [];
-    const register = (trigger, handler) => {
-        triggers.push(trigger);
-        shortcutHandlers.push(handler);
+    const register = (trigger, action, handler) => {
+        const combo = parseShortcut(trigger);
+        if (combo) shortcutHandlers.push({combo, action, handler});
+        else ipc.send("log", "warn", `Invalid shortcut "${trigger}"`);
     };
 
     window.shortcuts.forEach(cut => {
@@ -1057,15 +1224,15 @@ window.registerKeyboardShortcuts = () => {
         if (cut.type === "app") {
             if (cut.action === "TAB_X") {
                 for (let i = 1; i <= 5; i++) {
-                    register(cut.trigger.replace("X", i), () => { window.useAppShortcut(`TAB_${i}`) });
+                    register(cut.trigger.replace(/X$/i, i), cut.action, () => { window.useAppShortcut(`TAB_${i}`) });
                 }
             } else {
-                register(cut.trigger, () => {
+                register(cut.trigger, cut.action, () => {
                     window.useAppShortcut(cut.action);
                 });
             }
         } else if (cut.type === "shell") {
-            register(cut.trigger, () => {
+            register(cut.trigger, null, () => {
                 let fn = (cut.linebreak) ? "writelr" : "write";
                 window.term[window.currentTerm][fn](cut.action);
             });
@@ -1073,18 +1240,8 @@ window.registerKeyboardShortcuts = () => {
             console.warn(`Shortcuts: ${cut.trigger} has unknown type`);
         }
     });
-    appCommand("registerShortcuts", triggers);
 };
 window.registerKeyboardShortcuts();
-
-// See #361
-window.addEventListener("focus", () => {
-    window.registerKeyboardShortcuts();
-});
-
-window.addEventListener("blur", () => {
-    appCommand("unregisterShortcuts");
-});
 
 // Prevent showing menu, exiting fullscreen or app with keyboard shortcuts
 document.addEventListener("keydown", e => {
@@ -1100,7 +1257,7 @@ document.addEventListener("keydown", e => {
     if (e.code === "KeyD" && e.ctrlKey) {
         e.preventDefault();
     }
-    if (e.code === "KeyA" && e.ctrlKey) {
+    if (e.code === "KeyA" && e.ctrlKey && !(window.activeTerminalSearch && e.target === window.activeTerminalSearch.input)) {
         e.preventDefault();
     }
 });

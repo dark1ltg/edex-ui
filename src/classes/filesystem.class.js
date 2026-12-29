@@ -59,7 +59,7 @@ class FilesystemDisplay {
         this._runNextTick = false;
         this._reading = false;
 
-        this._timer = setInterval(() => {
+        this._timer = window.pollEvery(() => {
             if (this._runNextTick === true) {
                 this._runNextTick = false;
                 this.readFS(this.dirpath);
@@ -179,18 +179,15 @@ class FilesystemDisplay {
 
             this.cwd = [];
 
-            await new Promise((resolve, reject) => {
-                if (content.length === 0) resolve();
-
-                content.forEach(async (file, i) => {
+            await Promise.all(content.map(async (file, i) => {
                     let fstat = await this._asyncFSwrapper.lstat(path.join(tcwd, file)).catch(e => {
-                        if (!e.message.includes("EPERM") && !e.message.includes("EBUSY")) {
-                            reject();
+                        if (!e.message.includes("EPERM") && !e.message.includes("EBUSY") && !e.message.includes("ENOENT")) {
+                            throw e;
                         }
                     });
 
                     let e = {
-                        name: window._escapeHtml(file),
+                        name: file,
                         path: path.resolve(tcwd, file),
                         type: "other",
                         category: "other",
@@ -230,9 +227,7 @@ class FilesystemDisplay {
                     if (file.startsWith(".")) e.hidden = true;
 
                     this.cwd.push(e);
-                    if (i === content.length-1) resolve();
-                });
-            }).catch(() => { this.setFailedState() });
+            })).catch(() => { this.setFailedState() });
 
             if (this.failed) return false;
 
@@ -308,77 +303,6 @@ class FilesystemDisplay {
             blockList.forEach((e, blockIndex) => {
                 let hidden = e.hidden ? " hidden" : "";
 
-                let cmdPrefix = `if (window.keyboard.container.dataset.isCtrlOn == "true") {
-                                appCommand('openPath', fsDisp.cwd[${blockIndex}].path);
-                                electronWin.minimize();
-                            } else if (window.keyboard.container.dataset.isShiftOn == "true") {
-                                window.term[window.currentTerm].write("\\""+fsDisp.cwd[${blockIndex}].path+"\\"");
-                            } else {
-                          `.replace(/\n+ */g, ''); // Minify
-
-                let cmdSuffix = `}`;
-
-                let cmd;
-
-                if (!this._noTracking) {
-                    if (e.type === "dir" || e.type.endsWith("Dir")) {
-                        cmd = `window.term[window.currentTerm].writelr("cd \\""+fsDisp.cwd[${blockIndex}].name+"\\"")`;
-                    } else if (e.type === "up") {
-                        cmd = `window.term[window.currentTerm].writelr("cd ..")`;
-                    } else if (e.type === "disk" || e.type === "rom" || e.type === "usb") {
-                        if (process.platform === "win32") {
-                            cmd = `window.term[window.currentTerm].writelr("${e.path.replace(/\\/g, '')}")`;
-                        } else {
-                            cmd = `window.term[window.currentTerm].writelr("cd \\"${e.path.replace(/\\/g, '')}\\"")`;
-                        }
-                    } else {
-                        cmd = `window.term[window.currentTerm].write("\\""+fsDisp.cwd[${blockIndex}].path+"\\"")`;
-                    }
-                } else {
-                    if (e.type === "dir" || e.type.endsWith("Dir")) {
-                        cmd = `window.fsDisp.readFS(fsDisp.cwd[${blockIndex}].path)`;
-                    } else if (e.type === "up") {
-                        cmd = `window.fsDisp.readFS(path.resolve(window.fsDisp.dirpath, ".."))`;
-                    } else if (e.type === "disk" || e.type === "rom" || e.type === "usb") {
-                        cmd = `window.fsDisp.readFS("${e.path.replace(/\\/g, '')}")`;
-                    } else {
-                        cmd = `window.term[window.currentTerm].write("\\""+fsDisp.cwd[${blockIndex}].path+"\\"")`;
-                    }
-                }
-
-                if (e.type === "file") {
-                    cmd = `window.fsDisp.openFile(${blockIndex})`;
-                }
-
-                if (e.type === "system") {
-                    cmd = "";
-                }
-
-                if (e.type === "showDisks") {
-                    cmd = `window.fsDisp.readDevices()`;
-                    cmdPrefix = '';
-                    cmdSuffix = '';
-                }
-
-                if (e.type === "up") {
-                    // cmd is OS-specific and defined above
-                    cmdPrefix = '';
-                    cmdSuffix = '';
-                }
-
-                if (e.type === "edex-theme") {
-                    cmd = `window.themeChanger("${e.name.slice(0, -5)}")`;
-                }
-                if (e.type === "edex-kblayout") {
-                    cmd = `window.remakeKeyboard("${e.name.slice(0, -5)}")`;
-                }
-                if (e.type === "edex-settings") {
-                    cmd = `window.openSettings()`;
-                }
-                if (e.type === "edex-shortcuts") {
-                    cmd = `window.openShortcutsHelp()`;
-                }
-
                 let icon = "";
                 let type = "";
                 switch(e.type) {
@@ -452,7 +376,6 @@ class FilesystemDisplay {
                 // Handle displayable media
                 if (e.type === 'video' || e.type === 'audio' || e.type === 'image') {
                     this.cwd[blockIndex].type = e.type;
-                    cmd = `window.fsDisp.openMedia(${blockIndex})`;
                 }
 
                 if (typeof e.size === "number") {
@@ -466,22 +389,24 @@ class FilesystemDisplay {
                     e.lastAccessed = "--";
                 }
 
-                filesDOM += `<div class="fs_disp_${e.type}${hidden} animationWait" onclick='${cmdPrefix+cmd+cmdSuffix}'>
+                filesDOM += `<div class="fs_disp_${e.type}${hidden} animationWait" data-index="${blockIndex}">
                                 <svg viewBox="0 0 ${icon.width} ${icon.height}" fill="${this.iconcolor}">
                                     ${icon.svg}
                                 </svg>
-                                <h3>${e.name}</h3>
+                                <h3>${window._escapeHtml(e.name)}</h3>
                                 <h4>${type}</h4>
                                 <h4>${e.size}</h4>
                                 <h4>${e.lastAccessed}</h4>
                             </div>`;
             });
             this.filesContainer.innerHTML = filesDOM;
+            this._shown = isDiskView ? originBlockList : this.cwd;
 
             if (this.filesContainer.getAttribute("class").endsWith("disks")) {
                 document.getElementById("fs_space_bar").setAttribute("onclick", "window.fsDisp.render(window.fsDisp.cwd)");
             } else {
                 document.getElementById("fs_space_bar").setAttribute("onclick", "");
+                if (this.fsBlock) this.renderDiskUsage(this.fsBlock);
             }
 
             // Render animation
@@ -499,36 +424,105 @@ class FilesystemDisplay {
             }
         };
 
-        this.reCalculateDiskUsage = async path => {
+        // Quotes a path for the shell, keeping the familiar double quotes when they are safe
+        this.quote = p => {
+            if (process.platform === "win32") return `"${p}"`;
+            if (!/["$`\\!]/.test(p)) return `"${p}"`;
+            return "'" + p.replace(/'/g, "'\\''") + "'";
+        };
+
+        this.filesContainer.addEventListener("click", e => {
+            const el = e.target.closest("[data-index]");
+            if (!el) return;
+            const index = Number(el.dataset.index);
+            const block = this._shown[index];
+            if (!block) return;
+            const term = window.term[window.currentTerm];
+            const keys = window.keyboard.container.dataset;
+
+            if (block.type === "showDisks") return this.readDevices();
+            if (block.type === "up") {
+                return this._noTracking ? this.readFS(path.resolve(this.dirpath, "..")) : term.writelr("cd ..");
+            }
+            if (keys.isCtrlOn == "true") {
+                appCommand("openPath", block.path);
+                return appCommand("minimize");
+            }
+            if (keys.isShiftOn == "true") return term.write(this.quote(block.path));
+
+            switch (block.type) {
+                case "dir":
+                case "edex-themesDir":
+                case "edex-kblayoutsDir":
+                    return this._noTracking ? this.readFS(block.path) : term.writelr("cd "+this.quote(block.name));
+                case "disk":
+                case "rom":
+                case "usb":
+                    if (this._noTracking) return this.readFS(block.path);
+                    return term.writelr(process.platform === "win32" ? block.path.replace(/\\/g, '') : "cd "+this.quote(block.path));
+                case "file": return this.openFile(index);
+                case "video":
+                case "audio":
+                case "image": return this.openMedia(index);
+                case "system": return;
+                case "edex-theme": return window.themeChanger(block.name.slice(0, -5));
+                case "edex-kblayout": return window.remakeKeyboard(block.name.slice(0, -5));
+                case "edex-settings": return window.openSettings();
+                case "edex-shortcuts": return window.openShortcutsHelp();
+                default: return term.write(this.quote(block.path));
+            }
+        });
+
+        // The deepest mount point containing dir
+        this.findMount = (blocks, dir) => {
+            const win = process.platform === "win32";
+            const norm = p => {
+                p = win ? p.replace(/\//g, "\\").toLowerCase() : p;
+                return p.replace(win ? /\\+$/ : /\/+$/, "");
+            };
+            const target = norm(dir);
+            let best = null, bestLength = -1;
+            (blocks || []).forEach(fsBlock => {
+                if (!fsBlock.mount) return;
+                const mount = norm(fsBlock.mount);
+                if ((target === mount || target.startsWith(mount + path.sep)) && mount.length > bestLength) {
+                    best = fsBlock;
+                    bestLength = mount.length;
+                }
+            });
+            return best;
+        };
+
+        this.reCalculateDiskUsage = async dir => {
             this.fsBlock = null;
+            this._usageDir = dir;
             this.space_bar.text.innerHTML = "Calculating available space...";
             this.space_bar.bar.removeAttribute("value");
 
-            window.si.fsSize().catch(() => {
-                this.space_bar.text.innerHTML = "Could not calculate mountpoint usage.";
-                this.space_bar.bar.value = 100;
-            }).then(d => {
-                d.forEach(fsBlock => {
-                    if (path.startsWith(fsBlock.mount)) {
-                        this.fsBlock = fsBlock;
-                    }
-                });
-                this.renderDiskUsage(this.fsBlock);
-            });
+            let blocks = await window.si.fsSize().catch(() => []);
+            let real = await fs.promises.realpath(dir).catch(() => dir);
+            if (this._usageDir !== dir) return; // A newer lookup started
+            this.fsBlock = this.findMount(blocks, real);
+            this.renderDiskUsage(this.fsBlock);
         };
 
         this.renderDiskUsage = async fsBlock => {
-            if (document.getElementById("fs_space_bar").getAttribute("onclick") !== "" || fsBlock === null) return;
+            if (this.filesContainer.classList.contains("disks")) return;
+            if (fsBlock === null) {
+                this.space_bar.text.innerHTML = "Could not calculate mountpoint usage.";
+                this.space_bar.bar.value = 100;
+                return;
+            }
 
             let splitter = (process.platform === "win32") ? "\\" : "/";
-            let displayMount = (fsBlock.mount.length < 18) ? fsBlock.mount : "..."+splitter+fsBlock.mount.split(splitter).pop();
+            let displayMount = window._escapeHtml((fsBlock.mount.length < 18) ? fsBlock.mount : "..."+splitter+fsBlock.mount.split(splitter).pop());
 
             // See #226
             if (!isNaN(fsBlock.use)) {
                 this.space_bar.text.innerHTML = `Mount <strong>${displayMount}</strong> used <strong>${Math.round(fsBlock.use)}%</strong>`;
                 this.space_bar.bar.value = Math.round(fsBlock.use);
-            } else if (!isNaN((fsBlock.size / fsBlock.used) * 100)) {
-                let usage = Math.round((fsBlock.size / fsBlock.used) * 100);
+            } else if (fsBlock.size > 0 && !isNaN(fsBlock.used)) {
+                let usage = Math.round((fsBlock.used / fsBlock.size) * 100);
 
                 this.space_bar.text.innerHTML = `Mount <strong>${displayMount}</strong> used <strong>${usage}%</strong>`;
                 this.space_bar.bar.value = usage;
@@ -543,7 +537,7 @@ class FilesystemDisplay {
         // ...except if we're hot-reloading, in which case this can mess up the rendering
         // See #392
         if (performance.getEntriesByType("navigation")[0].type !== "reload") {
-            this.readFS(window.term[window.currentTerm].cwd || window.settings.cwd);
+            this.readFS(window.term[window.currentTerm].cwd || appInfo.cwd);
         }
 
         this.openFile = (name, path, type) => { //Might add text formatting at some point, not now though - Surge
@@ -555,8 +549,6 @@ class FilesystemDisplay {
             }
 
             let mime = require("mime-types");
-
-            block.path = block.path.replace(/\\/g, "/");
 
             let filetype = mime.lookup(name.split(".")[name.split(".").length - 1]);
             switch (filetype) {
@@ -605,29 +597,45 @@ class FilesystemDisplay {
                     break;
                 default:
                     if (mime.charset(filetype) === "UTF-8") {
-                        fs.readFile(block.path, 'utf-8', (err, data) => {
+                        const filePath = block.path;
+                        fs.readFile(filePath, 'utf-8', (err, data) => {
                             if (err) {
                                 new Modal({
                                     type: "info",
-                                    title: "Failed to load file: " + block.path,
-                                    html: err
+                                    title: "Failed to load file: " + _escapeHtml(filePath),
+                                    message: _escapeHtml(err.message)
                                 });
                                 console.log(err);
-                            };
+                                return;
+                            }
+                            // Textareas normalize line endings, so restore them on save
+                            const crlf = data.includes("\r\n") && !/(^|[^\r])\n/.test(data);
+                            let editor, status;
                             window.keyboard.detach();
-                            new Modal(
+                            const modal = new Modal(
                                 {
                                     type: "custom",
                                     title: _escapeHtml(name),
-                                    html: `<textarea id="fileEdit" rows="40" cols="150" spellcheck="false">${data}</textarea><p id="fedit-status"></p>`,
+                                    html: `<textarea class="fileEdit" rows="40" cols="150" spellcheck="false"></textarea><p class="fedit-status"></p>`,
                                     buttons: [
-                                        {label:"Save to Disk",action:`window.writeFile('${block.path}')`}
+                                        {label:"Save to Disk", action: () => {
+                                            const content = crlf ? editor.value.replace(/\n/g, "\r\n") : editor.value;
+                                            fs.writeFile(filePath, content, "utf-8", err => {
+                                                const note = document.createElement("i");
+                                                note.textContent = err ? `Could not save file: ${err.message}` : "File saved.";
+                                                status.replaceChildren(note);
+                                            });
+                                        }}
                                     ]
                                 }, () => {
                                     window.keyboard.attach();
                                     window.term[window.currentTerm].term.focus();
                                 }
                             );
+                            const root = document.getElementById("modal_"+modal.id);
+                            editor = root.querySelector("textarea.fileEdit");
+                            status = root.querySelector("p.fedit-status");
+                            editor.value = data;
                         });
                    break;
                 }
@@ -642,7 +650,7 @@ class FilesystemDisplay {
                 name = block.name;
             }
 
-            block.path = block.path.replace(/\\/g, "/");
+            if (process.platform === "win32") block.path = block.path.replace(/\\/g, "/");
 
             switch (type || block.type) {
                 case "image":

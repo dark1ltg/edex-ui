@@ -37,7 +37,7 @@ class Netstat {
 
         // Init updaters
         this.updateInfo();
-        this.infoUpdater = setInterval(() => {
+        this.infoUpdater = window.pollEvery(() => {
             this.updateInfo();
         }, 2000);
 
@@ -45,10 +45,14 @@ class Netstat {
         this.geoLookup = {
             get: () => null
         };
-        let geolite2 = require("geolite2-redist");
-        let maxmind = require("maxmind");
+        // Only the globe uses locations
+        if (window.settings.disableGlobe) {
+            this.lastconn.finished = true;
+            return;
+        }
+        let {openGeoIP} = require("./classes/geoip.class.js");
         let cacheDir = require("path").join(settingsDir, "geoIPcache");
-        geolite2.open('GeoLite2-City', dbPath => maxmind.open(dbPath), cacheDir).then(lookup => {
+        openGeoIP('GeoLite2-City', cacheDir).then(lookup => {
             this.geoLookup = lookup;
         }).catch(e => {
             // Still resolve the public IP when the database is unavailable
