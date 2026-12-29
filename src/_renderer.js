@@ -222,7 +222,7 @@ window.pollEvery = (fn, ms) => {
     pollers.add(poller);
     return poller;
 };
-ipc.on("window-hidden", (e, hidden) => {
+function setWindowHidden(hidden) {
     if (hidden === window.isHidden) return;
     window.isHidden = hidden;
     Object.values(window.mods || {}).forEach(mod => {
@@ -236,7 +236,53 @@ ipc.on("window-hidden", (e, hidden) => {
         }
     });
     if (window.mods && window.mods.globe) window.mods.globe.resume();
+}
+
+let mainHidden = false, framesStalled = false;
+const updateHidden = () => {
+    const hidden = mainHidden || framesStalled;
+    if (appInfo.wayland && hidden !== window.isHidden) appCommand("setPaused", hidden);
+    setWindowHidden(hidden);
+};
+ipc.on("window-hidden", (e, hidden) => {
+    mainHidden = hidden;
+    updateHidden();
 });
+
+// Wayland compositors don't report minimized or off-screen windows, but they stop
+// delivering frames to them. Watch for that while the window is unfocused.
+if (appInfo.wayland) {
+    let watch = null, pending = false, requestedAt = 0;
+    const setStalled = stalled => {
+        framesStalled = stalled;
+        updateHidden();
+    };
+    const probe = () => {
+        if (document.hasFocus()) return stopWatch();
+        if (pending) {
+            if (Date.now() - requestedAt >= 2000) setStalled(true);
+            return;
+        }
+        pending = true;
+        requestedAt = Date.now();
+        requestAnimationFrame(() => {
+            pending = false;
+            if (framesStalled) setStalled(false);
+        });
+    };
+    const stopWatch = () => {
+        clearInterval(watch);
+        watch = null;
+        setStalled(false);
+    };
+    window.addEventListener("blur", () => {
+        if (!watch) {
+            watch = setInterval(probe, 1000);
+            probe();
+        }
+    });
+    window.addEventListener("focus", stopWatch);
+}
 
 // Init audio
 window.audioManager = new AudioManager();

@@ -49,7 +49,8 @@ ipc.on("app-info", e => {
         ttyToken: tty ? tty.token : null,
         ttyPort: tty ? tty.port : null,
         cwd: startup.cwd,
-        notices: startup.notices
+        notices: startup.notices,
+        wayland: isWayland()
     };
 });
 ipc.handle("app-command", async (e, command, arg) => {
@@ -59,6 +60,7 @@ ipc.handle("app-command", async (e, command, arg) => {
         case "quit": return app.quit();
         case "relaunch": app.relaunch(); return app.quit();
         case "minimize": return target.minimize();
+        case "setPaused": Terminal.paused = arg === true; return;
         case "toggleDevTools": return e.sender.toggleDevTools();
         case "toggleFullScreen": {
             const useFullscreen = !target.isFullScreen();
@@ -104,6 +106,10 @@ function listenLocal(port) {
         startupNotice(`Port ${port} is unavailable (${e.code || e.message}), using a free port instead.`);
         return attempt(0);
     });
+}
+
+function isWayland() {
+    return process.platform === "linux" && app.commandLine.getSwitchValue("ozone-platform") === "wayland";
 }
 
 function isDirectory(dir) {
@@ -319,7 +325,14 @@ function createWindow(settings) {
     });
 
     win.on("leave-full-screen", () => {
-        win.setSize(960, 540);
+        if (isWayland()) {
+            // Wayland ignores a resize requested before the transition has finished
+            setTimeout(() => {
+                if (!win.isDestroyed() && !win.isFullScreen()) win.setSize(960, 540);
+            }, 300);
+        } else {
+            win.setSize(960, 540);
+        }
     });
 
     // Let the frontend pause its work while the window can't be seen
@@ -339,7 +352,8 @@ function createWindow(settings) {
     signale.complete("Frontend window created!");
     win.show();
     if (!settings.allowWindowed) {
-        win.setResizable(false);
+        // Locking the size on Wayland makes the window larger than the screen
+        if (!isWayland()) win.setResizable(false);
     } else if (!require(lastWindowStateFile)["useFullscreen"]) {
         win.setFullScreen(false);
     }
