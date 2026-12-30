@@ -2,7 +2,7 @@
   "name": "edex-ui",
   "productName": "eDEX-UI",
   "version": "2.3.0",
-  "description": "A science fiction desktop running everywhere. Awesome.",
+  "description": "A modernized fork of the eDEX-UI sci-fi terminal emulator and system monitor for Linux.",
   "keywords": [
     "desktop",
     "sci-fi",

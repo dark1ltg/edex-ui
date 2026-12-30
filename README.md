@@ -1,160 +1,139 @@
 <p align="center">
   <br>
-  <img alt="Logo" src="media/logo.png">
+  <img alt="eDEX-UI logo" src="media/logo.png">
   <br>
-  <a href="https://github.com/dark1ltg/edex-ui/releases/latest"><img alt="undefined" src="https://img.shields.io/github/release/dark1ltg/edex-ui.svg?style=popout"></a>
-  <a href="LICENSE"><img alt="undefined" src="https://img.shields.io/badge/License-GPL%20v3-blue.svg?style=popout"></a>
-  <br><br><br>
+  <a href="https://github.com/dark1ltg/edex-ui/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/dark1ltg/edex-ui.svg?style=popout"></a>
+  <a href="LICENSE"><img alt="License: GPL v3" src="https://img.shields.io/badge/License-GPL%20v3-blue.svg?style=popout"></a>
+  <br><br>
 </p>
 
-eDEX-UI is a fullscreen, cross-platform terminal emulator and system monitor that looks and feels like a sci-fi computer interface.
+eDEX-UI is a fullscreen terminal emulator and system monitor that looks and feels like a sci-fi computer interface.
 
----
-
-<a href="https://youtu.be/BGeY1rK19zA">
-  <img align="right" width="400" alt="Demo on YouTube" src="media/youtube-demo-teaser.gif">
-</a>
-
-Heavily inspired from the [TRON Legacy movie effects](https://web.archive.org/web/20170511000410/http://jtnimoy.com/blogs/projects/14881671) (especially the [Board Room sequence](https://gmunk.com/TRON-Board-Room)), the eDEX-UI project was originally meant to be *"[DEX-UI](https://github.com/seenaburns/dex-ui) with less « art » and more « distributable software »"*.
-
-While keeping a futuristic look and feel, it strives to maintain a certain level of functionality and to be usable in real-life scenarios, with the larger goal of bringing science-fiction UXs to the mainstream.
-
-<br>
-
-It might or might not be a joke taken too seriously.
-
-
----
+This is an unofficial, modernized fork of [GitSquared/edex-ui](https://github.com/GitSquared/edex-ui), which was archived in October 2021. It keeps the original look and features and brings the app up to date for current Linux desktops, including Wayland.
 
 <p align="center">
-  <em>Jump to: <br><a href="#features">Features</a> — <a href="#screenshots">Screenshots</a> — <a href="#qa">Questions & Answers</a> — <strong><a href="#how-do-i-get-it">Download</a></strong> — <a href="#featured-in">Featured In</a> — <a href="#useful-commands-for-the-nerds">Contributor Instructions</a> — <a href="#credits">Credits</a></em>
+  <em><a href="#download">Download</a> — <a href="#whats-new">What's new</a> — <a href="#features">Features</a> — <a href="#controls">Controls</a> — <a href="docs/CONFIGURATION.md">Configuration</a> — <a href="CHANGELOG.md">Changelog</a> — <a href="#building-from-source">Building</a></em>
 </p>
 
-## About this fork
+## Download
 
-This is an unofficial fork of [GitSquared/edex-ui](https://github.com/GitSquared/edex-ui), which was archived in October 2021. Version 2.3 updates it to run on current Electron, xterm.js, node-pty and systeminformation releases while keeping the original interface and features.
+Get the latest x86_64 AppImage from the [Releases](https://github.com/dark1ltg/edex-ui/releases/latest) page, make it executable, and run it:
 
-## Sponsor
+```sh
+chmod +x eDEX-UI-Linux-x86_64.AppImage
+./eDEX-UI-Linux-x86_64.AppImage
+```
 
-**Want to help support my open-source experiments and learn some cool JavaScript tricks at the same time?**
+The AppImage needs FUSE 2. On Debian and Ubuntu, install `libfuse2` (`libfuse2t64` on Ubuntu 24.04 and later). Without FUSE, run it with `--appimage-extract-and-run`.
 
-Click the banner below and sign up to **Bytes**, the only newsletter cool enough to be recommended by eDEX-UI.
+Add `--nointro` to skip the startup animation or `--nocursor` to hide the mouse pointer.
 
-[![Bytes by UI.dev](media/sponsor-uidev-bytes.jpg)](https://ui.dev/bytes/?r=gabriel)
+## What's new
+
+- **Current foundations:** Electron 45, xterm.js 6, node-pty 1.1, systeminformation 6, and pdf.js 6.
+- **Wayland support:** runs natively on Wayland, with working shortcuts and window sizing. Tested on Sway, KWin, and Mutter.
+- **Lighter on resources:** a small WebGL globe replaces three.js, GeoIP data is read from disk, and background work pauses while the window is hidden.
+- **Everyday terminal features:** clickable links, output search, zoom, and adjustable scrollback.
+- **Ubuntu Sans Mono** is the default terminal font.
+- **More robust:** eDEX-UI recovers from broken config files, missing themes, failing shells, and interface crashes.
+
+See the [changelog](CHANGELOG.md) for the full list.
 
 ## Features
-- Fully featured terminal emulator with tabs, colors, mouse events, and support for `curses` and `curses`-like applications.
-- Real-time system (CPU, RAM, swap, processes) and network (GeoIP, active connections, transfer rates) monitoring.
-- Full support for touch-enabled displays, including an on-screen keyboard.
-- Directory viewer that follows the CWD (current working directory) of the terminal.
-- Advanced customization using themes, on-screen keyboard layouts, CSS injections. See the [wiki](https://github.com/GitSquared/edex-ui/wiki) for more info.
-- Optional sound effects made by a talented sound designer for maximum hollywood hacking vibe.
+
+- Terminal emulator with up to five tabs, colors, mouse support, and support for `curses`-style applications.
+- Real-time monitoring of CPU, memory, swap, processes, network traffic, and the location of active connections.
+- File browser that follows the terminal's working directory, with a built-in text editor and viewers for images, audio, video, and PDFs.
+- Touchscreen support with an on-screen keyboard and 20 layouts.
+- 21 bundled themes, plus custom themes, fonts, and CSS.
+- Optional sound effects.
 
 ## Screenshots
+
+These screenshots are from the original eDEX-UI 2.2. The interface keeps the same design.
+
 ![Default screenshot](media/screenshot_default.png)
 
-_[neofetch](https://github.com/dylanaraps/neofetch) on eDEX-UI 2.2 with the default "tron" theme & QWERTY keyboard_
+_The default "tron" theme_
 
 ![Blade screenshot](media/screenshot_blade.png)
 
-_Checking out available themes in [eDEX's config dir](https://github.com/GitSquared/edex-ui/wiki/userData) with [`ranger`](https://github.com/ranger/ranger) on eDEX-UI 2.2 with the "blade" theme_
+_The "blade" theme_
 
-![Disrupted screenshot](media/screenshot_disrupted.png)
+## Controls
 
-_[cmatrix](https://github.com/abishekvashok/cmatrix) on eDEX-UI 2.2 with the experimental "tron-disrupted" theme, and the user-contributed DVORAK keyboard_
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste |
+| `Ctrl+Shift+G` | Search terminal output |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
+| `Ctrl+1` … `Ctrl+5` | Open or switch to a tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+Shift+S` | Open settings |
+| `Ctrl+Shift+K` | Show shortcuts |
+| `Ctrl+Shift+F` | Find a file in the current directory |
+| `Ctrl+Shift+L` | Switch the file browser between grid and list |
+| `Ctrl+Shift+H` | Show or hide dotfiles |
+| `Ctrl+Shift+P` | Toggle password mode on the on-screen keyboard |
+| `Ctrl+Shift+F5` | Reload the interface |
+| `F11` | Toggle fullscreen, when `allowWindowed` is on |
 
-![Horizon screenshot](media/screenshot_horizon.png)
+In the file browser, click to open, `Shift`+click to insert a path, and `Ctrl`+click to open with the default application. Exiting the main shell closes eDEX-UI.
 
-_Editing eDEX-UI source code with `nvim` on eDEX-UI 2.2 with the custom [`horizon-full`](https://github.com/GitSquared/horizon-edex-theme) theme_
+Settings live in `~/.config/eDEX-UI/`. The [configuration guide](docs/CONFIGURATION.md) covers every option, custom shortcuts, and themes.
 
-## Q&A
-#### How do I get it?
-Check the [Releases](https://github.com/dark1ltg/edex-ui/releases) tab, or [build it from source](#useful-commands-for-the-nerds).
+## Questions
 
-Public release binaries are unsigned ([why](https://gaby.dev/posts/code-signing)). On Linux, you will need to `chmod +x` the AppImage file in order to run it.
-#### I have a problem!
-Search through the [Issues](https://github.com/dark1ltg/edex-ui/issues) of this fork and the [original issues](https://github.com/GitSquared/edex-ui/issues) to see if yours has already been reported.
-#### Can you disable the keyboard/the filesystem display?
-You can't disable them (yet) but you can hide them. See the `tron-notype` theme.
-#### Why is the file browser saying that "Tracking Failed"? (Windows only)
-On Linux and macOS, eDEX tracks where you're going in your terminal tab to display the content of the current folder on-screen.
-Sadly, this is technically impossible to do on Windows right now, so the file browser reverts back to a "detached" mode. You can still use it to browse files & directories and click on files to input their path in the terminal.
-#### Can this run on a Raspberry Pi / ARM device?
-arm64 Linux builds are supported. Current Electron versions no longer support 32-bit ARM.
-#### Is this repo actively maintained?
-The original project was archived after a 3 years run. See the [announcement](https://github.com/GitSquared/edex-ui/releases/tag/v2.2.8). This fork updates it for current systems.
-#### How did you make this?
-Glad you're interested! See [#272](https://github.com/GitSquared/edex-ui/issues/272).
-#### This is so cool.
-Thanks! If you feel like it, you can [follow me on Twitter](https://gaby.dev/twitter) to hear about new stuff I'm making.
+#### Which platforms are supported?
+Development and testing focus on Linux, on both Wayland and X11. The macOS and Windows code and build scripts are still included, but they aren't actively tested.
 
-<img width="220" src="https://78.media.tumblr.com/35d4ef4447e0112f776b629bffd99188/tumblr_mk4gf8zvyC1s567uwo1_500.gif" />
+#### Can this run on a Raspberry Pi or another ARM device?
+Releases currently include only an x86_64 AppImage. On arm64, [build from source](#building-from-source) on the device. Current Electron versions no longer support 32-bit ARM.
 
+#### Can I hide the on-screen keyboard?
+Use one of the `*-notype` themes, such as `tron-notype`.
 
-## Featured in...
-- [Linux Uprising Blog](https://www.linuxuprising.com/2018/11/edex-ui-fully-functioning-sci-fi.html)
-- [My post on r/unixporn](https://www.reddit.com/r/unixporn/comments/9ysbx7/oc_a_little_project_that_ive_been_working_on/)
-- [Korben article (in french)](https://korben.info/une-interface-futuriste-pour-vos-ecrans-tactiles.html)
-- [Hacker News](https://news.ycombinator.com/item?id=18509828)
-- [This tweet that made me smile](https://twitter.com/mikemaccana/status/1065615451940667396)
-- [BoingBoing article](https://boingboing.net/2018/11/23/simulacrum-sf.html) - Apparently i'm a "French hacker"
-- [OReilly 4 short links](https://www.oreilly.com/ideas/four-short-links-23-november-2018)
-- [Hackaday](https://hackaday.com/2018/11/23/look-like-a-movie-hacker/)
-- [Developpez.com (another french link)](https://www.developpez.com/actu/234808/Une-application-de-bureau-ressemble-a-une-interface-d-ordinateur-de-science-fiction-inspiree-des-effets-du-film-TRON-Legacy/)
-- [GitHub Blog's Release Radar November 2018](https://blog.github.com/2018-12-21-release-radar-november-2018/)
-- [opensource.com Productive Tools for 2019](https://opensource.com/article/19/1/productivity-tool-edex-ui)
-- [O'Reilly 4 short links (again)](https://www.oreilly.com/radar/four-short-links-7-july-2020/)
-- [LinuxLinks](https://www.linuxlinks.com/linux-candy-edex-ui-sci-fi-computer-terminal-emulator-system-monitor/)
-- [Linux For Everyone (Youtube)](https://www.youtube.com/watch?v=gbzqCAjm--g)
-- [BestOfJS Rising Stars 2020](https://risingstars.js.org/2020/en#edex-ui)
-- [The Geek Freaks (Youtube/German)](https://youtu.be/TSjMIeLG0Sk)
-- [JSNation Open Source Awards 2021](https://osawards.com/javascript/#nominees) (Nominee - Fun Side Project of the Year)
+#### How do I reduce resource use?
+Turn on `disableGlobe` in settings and keep `termScrollback` modest.
 
+#### What does eDEX-UI connect to?
+It checks for new releases on GitHub, downloads the GeoLite2 database, looks up your public IP through myexternalip.com, and tests connectivity to `pingAddr` on port 80.
 
-## Useful commands for the nerds
+#### I have a problem.
+Check the [troubleshooting section](docs/CONFIGURATION.md#troubleshooting) or search the [original project's issues](https://github.com/GitSquared/edex-ui/issues).
 
-#### Starting from source:
-You'll need Node.js 22.12 or newer and a C/C++ toolchain (`build-essential` and Python 3 on Linux, the Xcode command line tools on macOS).
-- clone the repository
-- `npm run install-linux` (or `npm run install-windows` on Windows)
-- `npm run start`
+## Building from source
 
-#### Building
-Note: Due to native modules, you can only build targets for the host OS you are using.
+You need Node.js 22.12 or newer, a C/C++ toolchain, and Python 3. On Debian and Ubuntu, install `build-essential` and `python3`.
 
-- `npm ci`
-- `npm run build-linux` or `build-windows` or `build-darwin`
+```sh
+git clone https://github.com/dark1ltg/edex-ui.git
+cd edex-ui
+npm run install-linux
+npm start
+```
 
-The script will minify the source code, recompile native dependencies and create distributable assets in the `dist` folder.
+To build an AppImage in `dist/`:
 
-#### Getting the bleeding edge
-If you're interested in running the latest in-development version but don't want to compile source code yourself, you can get pre-built binaries on [GitHub Actions](https://github.com/dark1ltg/edex-ui/actions): click the latest commits, and download the artifacts bundle for your OS.
+```sh
+npm run build-linux
+```
 
-## Terminal controls
-
-- Click a link in the terminal to open it in your browser.
-- `Ctrl+Shift+G` searches the terminal output. `Enter` and `Shift+Enter` move between matches, and `Esc` closes the search.
-- `Ctrl+=` and `Ctrl+-` change the terminal text size, and `Ctrl+0` resets it.
-- `Ctrl+Shift+S` opens settings, where `termScrollback` sets how many lines are kept and `disableGlobe` turns off the globe.
+`npm run build-darwin` and `npm run build-windows` build for those systems on a matching host.
 
 ## Credits
-eDEX-UI's source code was primarily written by me, [Squared](https://github.com/GitSquared). If you want to get in touch with me or find other projects I'm involved in, check out [my website](https://gaby.dev).
 
-[PixelyIon](https://github.com/PixelyIon) helped me get started with Windows compatibility and offered some precious advice when I started to work on this project seriously.
+eDEX-UI was created by [Gabriel "Squared" Saillard](https://github.com/GitSquared). It was inspired by the [TRON: Legacy interface effects](https://gmunk.com/TRON-Board-Room) and by [Seena Burns' DEX-UI](https://github.com/seenaburns/dex-ui).
 
-[IceWolf](https://soundcloud.com/iamicewolf) composed the sound effects on v2.1.x and above. He makes really cool stuff, check out his music!
+- [PixelyIon](https://github.com/PixelyIon) helped with the original Windows support.
+- [IceWolf](https://soundcloud.com/iamicewolf) composed the sound effects.
+- The globe reproduces the look of [Rob Scanlon's ENCOM Globe](https://github.com/arscan/encom-globe).
+- Thanks to the developers of [xterm.js](https://github.com/xtermjs/xterm.js), [systeminformation](https://github.com/sebhildebrandt/systeminformation), and [Smoothie](https://github.com/joewalnes/smoothie).
 
-## Thanks
-Of course, eDEX would never have existed if I hadn't stumbled upon the amazing work of [Seena](https://github.com/seenaburns) on [r/unixporn](https://reddit.com/r/unixporn).
+This product includes GeoLite2 data created by MaxMind, available from [maxmind.com](https://www.maxmind.com).
 
-This project uses a bunch of open-source libraries, frameworks and tools, see [the full dependency graph](https://github.com/GitSquared/edex-ui/network/dependencies).
+## License
 
-I want to namely thank the developers behind [xterm.js](https://github.com/xtermjs/xterm.js), [systeminformation](https://github.com/sebhildebrandt/systeminformation) and [SmoothieCharts](https://github.com/joewalnes/smoothie).
-
-Huge thanks to [Rob "Arscan" Scanlon](https://github.com/arscan) for making the fantastic [ENCOM Globe](https://github.com/arscan/encom-globe), also inspired by the TRON: Legacy movie, and distributing it freely. His work really puts the icing on the cake.
-
-## Licensing
-
-Licensed under the [GPLv3.0](LICENSE).
+eDEX-UI is licensed under the [GPL 3.0](LICENSE).
 
 Ubuntu Sans Mono is Copyright 2011, 2022, 2023 Canonical Ltd. and is distributed under the [Ubuntu Font Licence 1.0](src/assets/fonts/ubuntu_sans_mono.LICENSE.txt).

@@ -2,7 +2,7 @@
   "name": "edex-ui",
   "productName": "eDEX-UI",
   "version": "2.3.0",
-  "description": "eDEX-UI sci-fi interface",
+  "description": "A modernized fork of the eDEX-UI sci-fi terminal emulator and system monitor for Linux.",
   "keywords": [
     "desktop",
     "sci-fi",
@@ -19,9 +19,9 @@
   "author": "Gabriel 'Squared' SAILLARD <gabriel@saillard.dev> (https://gaby.dev)",
   "license": "GPL-3.0",
   "bugs": {
-    "url": "https://github.com/GitSquared/edex-ui/issues"
+    "url": "https://github.com/dark1ltg/edex-ui/issues"
   },
-  "homepage": "https://github.com/GitSquared/edex-ui#readme",
+  "homepage": "https://github.com/dark1ltg/edex-ui#readme",
   "dependencies": {
     "@xterm/addon-attach": "0.12.0",
     "@xterm/addon-ligatures": "0.10.0",

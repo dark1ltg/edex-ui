@@ -16,14 +16,17 @@ labels: investigation
 
 ## Technical information
 **Using version:**
- - [ ] `master` (running from GitHub-published source code, currently `v2.2.8-pre`)
- - [ ] `latest` (latest release, currently `v2.2.7`)
+ - [ ] `latest` (latest release)
+ - [ ] `master` (built from source)
  - [ ] `vX.X.X` (specify other version)
 
 **Running on:**
- - [ ] Linux
- - [ ] Windows
- - [ ] macOS
+ - [ ] Linux on Wayland
+ - [ ] Linux on X11
+ - [ ] Windows (not actively tested)
+ - [ ] macOS (not actively tested)
+
+**Distribution and desktop or compositor:**
 
 **How comfortable you are with your system and/or IT in general:**
  - [ ] I'm kind of lost, honestly
