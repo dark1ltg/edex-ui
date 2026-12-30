@@ -1,7 +1,12 @@
+> [!IMPORTANT]
+> **This is an unofficial continuation of eDEX-UI.** Development picks up where the [original project](https://github.com/GitSquared/edex-ui) stopped when it was archived in October 2021. New releases and updates are published here.
+
 <p align="center">
   <br>
   <img alt="eDEX-UI logo" src="media/logo.png">
   <br>
+  <b>The community continuation of eDEX-UI</b>
+  <br><br>
   <a href="https://github.com/dark1ltg/edex-ui/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/dark1ltg/edex-ui.svg?style=popout"></a>
   <a href="LICENSE"><img alt="License: GPL v3" src="https://img.shields.io/badge/License-GPL%20v3-blue.svg?style=popout"></a>
   <br><br>
@@ -9,7 +14,7 @@
 
 eDEX-UI is a fullscreen terminal emulator and system monitor that looks and feels like a sci-fi computer interface.
 
-This is an unofficial, modernized fork of [GitSquared/edex-ui](https://github.com/GitSquared/edex-ui), which was archived in October 2021. It keeps the original look and features and brings the app up to date for current Linux desktops, including Wayland.
+This continuation project carries on the work of [Gabriel "Squared" Saillard](https://github.com/GitSquared) and the original contributors. It builds on eDEX-UI 2.2.8, the last upstream version, and keeps the original look and features while bringing the app up to date for current Linux desktops, including Wayland. Existing settings from eDEX-UI 2.2 carry over.
 
 <p align="center">
   <em><a href="#download">Download</a> — <a href="#whats-new">What's new</a> — <a href="#features">Features</a> — <a href="#controls">Controls</a> — <a href="docs/CONFIGURATION.md">Configuration</a> — <a href="CHANGELOG.md">Changelog</a> — <a href="#building-from-source">Building</a></em>
@@ -123,7 +128,7 @@ npm run build-linux
 
 ## Credits
 
-eDEX-UI was created by [Gabriel "Squared" Saillard](https://github.com/GitSquared). It was inspired by the [TRON: Legacy interface effects](https://gmunk.com/TRON-Board-Room) and by [Seena Burns' DEX-UI](https://github.com/seenaburns/dex-ui).
+eDEX-UI was created by [Gabriel "Squared" Saillard](https://github.com/GitSquared). This continuation is maintained independently by [dark1ltg](https://github.com/dark1ltg). It was inspired by the [TRON: Legacy interface effects](https://gmunk.com/TRON-Board-Room) and by [Seena Burns' DEX-UI](https://github.com/seenaburns/dex-ui).
 
 - [PixelyIon](https://github.com/PixelyIon) helped with the original Windows support.
 - [IceWolf](https://soundcloud.com/iamicewolf) composed the sound effects.
