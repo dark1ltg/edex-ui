@@ -118,6 +118,7 @@ class Keyboard {
             });
         });
 
+        let heldModifier = null;
         this.container.childNodes.forEach(row => {
             row.childNodes.forEach(key => {
 
@@ -161,6 +162,7 @@ class Keyboard {
                     key.onmousedown = e => {
                         if (/^ESCAPED\|-- (CTRL|SHIFT|ALT){1}.*/.test(key.dataset.cmd)) {
                             let cmd = key.dataset.cmd.slice(11);
+                            if (e.isTrusted) heldModifier = key;
                             if (cmd.startsWith("CTRL")) {
                                 this.container.dataset.isCtrlOn = "true";
                             }
@@ -186,6 +188,7 @@ class Keyboard {
                         e.preventDefault();
                     };
                     key.onmouseup = e => {
+                        if (heldModifier === key) heldModifier = null;
                         if (/^ESCAPED\|-- (CTRL|SHIFT|ALT){1}.*/.test(key.dataset.cmd)) {
                             let cmd = key.dataset.cmd.slice(11);
                             if (cmd.startsWith("CTRL")) {
@@ -213,6 +216,11 @@ class Keyboard {
                 key.onmouseleave = () => {
                     clearTimeout(key.holdTimeout);
                     clearInterval(key.holdInterval);
+                    // The release will happen elsewhere, so let go of a held modifier now
+                    if (heldModifier === key) {
+                        heldModifier = null;
+                        key.onmouseup({preventDefault: () => {}});
+                    }
                 };
             });
         });
@@ -352,6 +360,7 @@ class Keyboard {
         };
 
         window.addEventListener("blur", () => {
+            if (heldModifier) heldModifier.onmouseup({preventDefault: () => {}});
             document.querySelectorAll("div.keyboard_key.active").forEach(key => {
                 key.setAttribute("class", key.getAttribute("class").replace("active", ""));
                 key.onmouseup({preventDefault: () => {return true}});
@@ -387,8 +396,9 @@ class Keyboard {
                     window.useAppShortcut(cut.action);
                     shortcutsTriggered = true;
                 } else if (cut.type === "shell") {
-                    let fn = (cut.linebreak) ? writelr : write;
+                    let fn = (cut.linebreak) ? "writelr" : "write";
                     window.term[window.currentTerm][fn](cut.action);
+                    shortcutsTriggered = true;
                 } else {
                     console.warn(`${cut.trigger} has unknown type`);
                 }
@@ -400,7 +410,7 @@ class Keyboard {
         // Modifiers
         if (this.container.dataset.isShiftOn === "true" && key.dataset.shift_cmd || this.container.dataset.isCapsLckOn === "true" && key.dataset.shift_cmd) cmd = key.dataset.shift_cmd;
         if (this.container.dataset.isCapsLckOn === "true" && key.dataset.capslck_cmd) cmd = key.dataset.capslck_cmd;
-        if (this.container.dataset.isCtrlOn === "true" && key.dataset.ctrl_cmd) cmd = key.dataset.ctrl_cmd;
+        if (this.container.dataset.isCtrlOn === "true") cmd = this.ctrlCommand(key) || cmd;
         if (this.container.dataset.isAltOn === "true" && key.dataset.alt_cmd) cmd = key.dataset.alt_cmd;
         if (this.container.dataset.isAltOn === "true" && this.container.dataset.isShiftOn === "true" && key.dataset.altshift_cmd) cmd = key.dataset.altshift_cmd;
         if (this.container.dataset.isFnOn === "true" && key.dataset.fn_cmd) cmd = key.dataset.fn_cmd;
@@ -442,7 +452,7 @@ class Keyboard {
         }
         if (this.container.dataset.isNextCedilla === "true") {
             cmd = this.addCedilla(cmd);
-            this.container.dataset.isNextCedilla = "true";
+            this.container.dataset.isNextCedilla = "false";
         }
         if (this.container.dataset.isNextOverring === "true") {
             cmd = this.addOverring(cmd);
@@ -527,6 +537,8 @@ class Keyboard {
 
 
         if (window.keyboard.linkedToTerm) {
+            // Terminals expect DEL for the Backspace key
+            if (cmd === "\b" && key.dataset.cmd === "\b" && this.container.dataset.isCtrlOn !== "true") cmd = "\x7f";
             window.term[window.currentTerm].write(cmd);
         } else {
             let isDelete = false;
@@ -556,6 +568,15 @@ class Keyboard {
             document.activeElement.dispatchEvent(new CustomEvent("input", {detail: ((isDelete)? "delete" : "insert") }));
             document.activeElement.focus();
         }
+    }
+    // What a key sends with Ctrl held. Several layouts map some of these to Enter.
+    ctrlCommand(key) {
+        const base = key.dataset.cmd || "";
+        const mapped = key.dataset.ctrl_cmd;
+        if (/^[a-z]$/i.test(base)) return String.fromCharCode(base.toUpperCase().charCodeAt(0) - 64);
+        if (mapped === "\n" || mapped === "\r") return base === "8" ? "\x7f" : "\x1f";
+        if (mapped) return mapped;
+        return {" ": "\x00", "2": "\x00", "@": "\x00", "/": "\x1f", "_": "\x1f", "-": "\x1f"}[base];
     }
     togglePasswordMode() {
         let d = this.container.dataset.passwordMode;

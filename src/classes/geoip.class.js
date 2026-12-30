@@ -178,8 +178,15 @@ async function openGeoIP(dbName, cacheDir) {
         return true;
     };
 
-    await update();
-    let reader = new GeoIPReader(dbPath);
+    let reader;
+    try {
+        await update();
+    } catch (e) {
+        // Fall back to the copy already on disk
+        if (!fs.existsSync(dbPath)) throw e;
+        console.warn("GeoLite update check failed; using the cached database.", e);
+    }
+    reader = new GeoIPReader(dbPath);
     setInterval(() => {
         update().then(changed => {
             if (changed) reader = new GeoIPReader(dbPath);

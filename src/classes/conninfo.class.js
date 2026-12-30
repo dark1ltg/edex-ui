@@ -82,11 +82,11 @@ class Conninfo {
                     this.series[0].maxValue = max1;
                 }
 
-                this.series[0].append(time, data[0].tx_sec/125000);
-                this.series[1].append(time, -data[0].rx_sec/125000);
+                this.series[0].append(time, data[0].tx_sec/1000000);
+                this.series[1].append(time, -data[0].rx_sec/1000000);
 
                 this.total.innerText = `${this._pb(data[0].tx_bytes)} OUT, ${this._pb(data[0].rx_bytes)} IN`.toUpperCase();
-                this.current.innerText = "UP " + parseFloat(data[0].tx_sec/125000).toFixed(2) + " DOWN " + parseFloat(data[0].rx_sec/125000).toFixed(2);
+                this.current.innerText = "UP " + parseFloat(data[0].tx_sec/1000000).toFixed(2) + " DOWN " + parseFloat(data[0].rx_sec/1000000).toFixed(2);
             });
         }
     }

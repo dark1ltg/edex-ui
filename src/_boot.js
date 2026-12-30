@@ -64,6 +64,12 @@ ipc.handle("app-command", async (e, command, arg) => {
             if (isWayland()) return;
             return target.minimize();
         case "setPaused": Terminal.paused = arg === true; return;
+        case "foregroundProgram": {
+            const target = [tty, ...Object.values(extraTtys || {})].find(t => t && t.port === arg);
+            return target ? target.foregroundProgram() : null;
+        }
+        case "copy": return e.sender.copy();
+        case "paste": return e.sender.paste();
         case "toggleDevTools": return e.sender.toggleDevTools();
         case "toggleFullScreen": {
             const useFullscreen = !target.isFullScreen();
@@ -305,6 +311,12 @@ function createWindow(settings) {
     }
     let {x, y, width, height} = display.bounds;
     width++; height++;
+    // Decide before creating the window: some compositors ignore leaving fullscreen right after it opens
+    const startWindowed = settings.allowWindowed && !readJSON(lastWindowStateFile)["useFullscreen"];
+    if (startWindowed && process.platform === "linux") {
+        x += Math.round((width - 960) / 2); y += Math.round((height - 540) / 2);
+        width = 960; height = 540;
+    }
     win = new BrowserWindow({
         title: "eDEX-UI",
         x,
@@ -314,7 +326,7 @@ function createWindow(settings) {
         show: false,
         resizable: true,
         movable: settings.allowWindowed || false,
-        fullscreen: settings.forceFullscreen || false,
+        fullscreen: (startWindowed && process.platform === "linux") ? false : (settings.forceFullscreen || false),
         autoHideMenuBar: true,
         frame: settings.allowWindowed || false,
         backgroundColor: '#000000',
@@ -399,7 +411,7 @@ function createWindow(settings) {
     if (!settings.allowWindowed) {
         // Locking the size on Wayland makes the window larger than the screen
         if (!isWayland()) win.setResizable(false);
-    } else if (!readJSON(lastWindowStateFile)["useFullscreen"]) {
+    } else if (startWindowed && process.platform !== "linux") {
         win.setFullScreen(false);
     }
 
@@ -466,33 +478,63 @@ async function start() {
         TERM_PROGRAM_VERSION: app.getVersion()
     }, (settings.env && typeof settings.env === "object") ? settings.env : {});
 
-    const mainServer = await listenLocal(settings.port || 3000);
-    signale.pending(`Creating new terminal process on port ${mainServer.address().port}`);
-    tty = new Terminal({
-        role: "server",
-        shell: settings.shell,
-        params: settings.shellArgs || '',
-        cwd: settings.cwd,
-        env: cleanEnv,
-        server: mainServer
-    });
-    signale.success(`Terminal back-end initialized!`);
-    tty.onclosed = (code, signal) => {
-        tty.ondisconnected = () => {};
-        signale.complete("Terminal exited", code, signal);
-        app.quit();
+    let fellBack = false;
+    const startMainTerminal = async () => {
+        const mainServer = await listenLocal(settings.port || 3000);
+        signale.pending(`Creating new terminal process on port ${mainServer.address().port}`);
+        tty = new Terminal({
+            role: "server",
+            shell: settings.shell,
+            params: settings.shellArgs || '',
+            cwd: settings.cwd,
+            env: cleanEnv,
+            server: mainServer
+        });
+        signale.success(`Terminal back-end initialized!`);
+        tty.onclosed = (code, signal) => {
+            tty.ondisconnected = () => {};
+            signale.complete("Terminal exited", code, signal);
+            const failedEarly = (code || signal) && !tty.hadInput && Date.now() - tty.startedAt < Terminal.earlyExitMs;
+            if (!failedEarly) return app.quit();
+            recoverMainTerminal(code, signal).catch(e => {
+                dialog.showErrorBox("eDEX-UI could not start a shell", e.message || String(e));
+                app.quit();
+            });
+        };
+        watchMainTerminal();
     };
-    tty.onopened = () => {
-        signale.success("Connected to frontend!");
-        signale.timeEnd("Startup");
+    // A shell that dies right away usually has bad arguments; start a plain one so settings stay reachable
+    const recoverMainTerminal = async (code, signal) => {
+        const command = [settings.shell, settings.shellArgs].filter(Boolean).join(" ");
+        const reason = signal ? `signal ${signal}` : `code ${code}`;
+        const output = tty.earlyOutput.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").trim();
+        const fallback = !fellBack && (await which(defaultShell, {nothrow: true}) || await which("/bin/sh", {nothrow: true}));
+        if (!fallback || (fallback === settings.shell && !settings.shellArgs)) {
+            dialog.showErrorBox("eDEX-UI: the shell exited", `"${command}" exited immediately with ${reason}.\n\n${output}\n\nCheck ${settingsFile}`);
+            return app.quit();
+        }
+        fellBack = true;
+        startupNotice(`"${command}" exited immediately with ${reason}${output ? ` (${output.split(/\r?\n/)[0].trim()})` : ""}. Started ${fallback} without arguments; check shell and shellArgs in settings.`);
+        settings.shell = fallback;
+        settings.shellArgs = '';
+        tty.closeServer();
+        await startMainTerminal();
+        if (win && !win.isDestroyed()) win.webContents.reload();
     };
-    tty.onresized = (cols, rows) => {
-        signale.info("Resized TTY to ", cols, rows);
+    const watchMainTerminal = () => {
+        tty.onopened = () => {
+            signale.success("Connected to frontend!");
+            signale.timeEnd("Startup");
+        };
+        tty.onresized = (cols, rows) => {
+            signale.info("Resized TTY to ", cols, rows);
+        };
+        tty.ondisconnected = () => {
+            signale.error("Lost connection to frontend");
+            signale.watch("Waiting for frontend connection...");
+        };
     };
-    tty.ondisconnected = () => {
-        signale.error("Lost connection to frontend");
-        signale.watch("Waiting for frontend connection...");
-    };
+    await startMainTerminal();
 
     // Support for multithreaded systeminformation calls
     signale.pending("Starting multithreaded calls controller...");
@@ -508,7 +550,8 @@ async function start() {
         extraTtys[basePort+i] = null;
     }
 
-    ipc.on("ttyspawn", async (e, arg) => {
+    ipc.on("ttyspawn", async (e, arg, cwd) => {
+        const replyChannel = "ttyspawn-reply-"+arg;
         let port = null;
         Object.keys(extraTtys).forEach(key => {
             if (extraTtys[key] === null && port === null) {
@@ -519,7 +562,7 @@ async function start() {
 
         if (port === null) {
             signale.error("TTY spawn denied (Reason: exceeded max TTYs number)");
-            e.sender.send("ttyspawn-reply", "ERROR: max number of ttys reached");
+            if (!e.sender.isDestroyed()) e.sender.send(replyChannel, "ERROR: max number of ttys reached");
         } else {
             const slot = port;
             let term, server;
@@ -531,7 +574,7 @@ async function start() {
                     role: "server",
                     shell: settings.shell,
                     params: settings.shellArgs || '',
-                    cwd: isDirectory(tty.tty._cwd) ? tty.tty._cwd : settings.cwd,
+                    cwd: [cwd, tty.tty._cwd].find(dir => typeof dir === "string" && isDirectory(dir)) || settings.cwd,
                     env: cleanEnv,
                     server
                 });
@@ -539,7 +582,7 @@ async function start() {
                 if (server) server.close();
                 extraTtys[slot] = null;
                 signale.error(`TTY spawn failed: ${err.message || err}`);
-                e.sender.send("ttyspawn-reply", "ERROR: could not start terminal");
+                if (!e.sender.isDestroyed()) e.sender.send(replyChannel, "ERROR: could not start terminal");
                 return;
             }
             signale.success(`New terminal back-end initialized at ${port}`);
@@ -563,7 +606,7 @@ async function start() {
             };
 
             extraTtys[slot] = term;
-            e.sender.send("ttyspawn-reply", "SUCCESS: "+port, term.token);
+            if (!e.sender.isDestroyed()) e.sender.send(replyChannel, "SUCCESS: "+port, term.token);
         }
     });
 

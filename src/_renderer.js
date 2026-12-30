@@ -773,8 +773,8 @@ window.focusShellTab = number => {
         window.term[number] = null;
 
         document.getElementById("shell_tab"+number).innerHTML = "<p>LOADING...</p>";
-        ipc.send("ttyspawn", "true");
-        ipc.once("ttyspawn-reply", (e, r, token) => {
+        ipc.send("ttyspawn", number, window.term[window.currentTerm] && window.term[window.currentTerm].cwd);
+        ipc.once("ttyspawn-reply-"+number, (e, r, token) => {
             if (r.startsWith("ERROR")) {
                 document.getElementById("shell_tab"+number).innerHTML = "<p>ERROR</p>";
             } else if (r.startsWith("SUCCESS")) {
@@ -971,7 +971,7 @@ window.openSettings = async () => {
                         <td>iface</td>
                         <td>Override the interface used for network monitoring</td>
                         <td><select id="settingsEditor-iface">
-                            ${(typeof window.settings.iface === "string") ? "<option>"+field("iface")+"</option>" : '<option value="">Auto</option>'}
+                            ${(typeof window.settings.iface === "string") ? "<option>"+field("iface")+"</option>" : ''}<option value="">Auto</option>
                             ${ifaces}
                         </select></td>
                     </tr>
@@ -1231,13 +1231,22 @@ window.openShortcutsHelp = () => {
     });
 };
 
+// A text field other than the terminal's own hidden one
+function isTextField(el) {
+    if (!el || el.classList.contains("xterm-helper-textarea")) return false;
+    if (el.tagName === "TEXTAREA" || el.isContentEditable) return true;
+    return el.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "range"].includes(el.type);
+}
+
 window.useAppShortcut = action => {
     switch(action) {
         case "COPY":
-            window.term[window.currentTerm].clipboard.copy();
+            if (isTextField(document.activeElement) || (Object.keys(window.modals).length > 0 && String(window.getSelection()))) appCommand("copy");
+            else window.term[window.currentTerm].clipboard.copy();
             return true;
         case "PASTE":
-            window.term[window.currentTerm].clipboard.paste();
+            if (isTextField(document.activeElement)) appCommand("paste");
+            else if (document.activeElement === window.term[window.currentTerm].term.textarea || Object.keys(window.modals).length === 0) window.term[window.currentTerm].clipboard.paste();
             return true;
         case "NEXT_TAB":
                 if (window.term[window.currentTerm+1]) {
@@ -1435,7 +1444,7 @@ document.addEventListener("keydown", e => {
     if (e.code === "KeyD" && e.ctrlKey) {
         e.preventDefault();
     }
-    if (e.code === "KeyA" && e.ctrlKey && !(window.activeTerminalSearch && e.target === window.activeTerminalSearch.input)) {
+    if (e.code === "KeyA" && e.ctrlKey && !isTextField(e.target)) {
         e.preventDefault();
     }
 });

@@ -5,7 +5,6 @@ class Terminal {
 
             this.xTerm = require("@xterm/xterm").Terminal;
             const {AttachAddon} = require("@xterm/addon-attach");
-            const {FitAddon} = require("@xterm/addon-fit");
             // The 0.10.0 release ships only the ES module build
             const {LigaturesAddon} = require("@xterm/addon-ligatures/lib/addon-ligatures.mjs");
             const {WebglAddon} = require("@xterm/addon-webgl");
@@ -145,8 +144,6 @@ class Terminal {
                     brightWhite: window.theme.colors.brightWhite || colorify("#eeeeec", themeColor)
                 }
             });
-            let fitAddon = new FitAddon();
-            this.term.loadAddon(fitAddon);
             this.term.loadAddon(new (require("@xterm/addon-web-links").WebLinksAddon)(openLink));
             let parent = document.getElementById(opts.parentId);
             this.term.open(parent);
@@ -200,6 +197,18 @@ class Terminal {
             this.socket.onopen = () => {
                 let attachAddon = new AttachAddon(this.socket);
                 this.term.loadAddon(attachAddon);
+                // Tell the backend how much output has been drawn, so it can slow the shell down
+                let drawn = 0;
+                this.socket.addEventListener("message", e => {
+                    const size = e.data.length;
+                    this.term.write("", () => {
+                        drawn += size;
+                        if (drawn >= Terminal.ackEvery) {
+                            this.Ipc.send("terminal_channel-"+this.port, "Ack", drawn);
+                            drawn = 0;
+                        }
+                    });
+                });
                 this.fit();
             };
             this.socket.onerror = e => {throw JSON.stringify(e)};
@@ -264,29 +273,15 @@ class Terminal {
 
             this.fit = () => {
                 this.lastRefit = Date.now();
-                let dims = fitAddon.proposeDimensions();
-                if (!dims) return;
-                let {cols, rows} = dims;
-
-                // Apply custom fixes based on screen ratio, see #302
-                let w = screen.width;
-                let h = screen.height;
-                let x = 1;
-                let y = 0;
-
-                function gcd(a, b) {
-                    return (b == 0) ? a : gcd(b, a%b);
-                }
-                let d = gcd(w, h);
-
-                if (d === 100) { y = 1; x = 3;}
-                // if (d === 120) y = 1;
-                if (d === 256) x = 2;
-
-                if (this.term.options.fontSize < 15) y = y - 1;
-
-                cols = cols+x;
-                rows = rows+y;
+                const cell = this.term._core && this.term._core._renderService.dimensions.css.cell;
+                if (!cell || !cell.width || !cell.height) return;
+                const style = getComputedStyle(parent), inner = getComputedStyle(this.term.element);
+                const width = parseFloat(style.width) - parseFloat(inner.paddingLeft) - parseFloat(inner.paddingRight);
+                const height = parseFloat(style.height) - parseFloat(inner.paddingTop) - parseFloat(inner.paddingBottom);
+                if (!(width > 0 && height > 0)) return;
+                // The scrollbar is hidden, so the grid may use the whole area
+                const cols = Math.max(2, Math.floor(width / cell.width));
+                const rows = Math.max(1, Math.floor(height / cell.height));
 
                 if (this.term.cols !== cols || this.term.rows !== rows) {
                     this.resize(cols, rows);
@@ -331,6 +326,21 @@ class Terminal {
 
             this.writelr = cmd => {
                 this.socket.send(cmd+"\r");
+            };
+
+            // Changes directory, unless another program would receive the keystrokes
+            this.changeDir = async target => {
+                let busy = this.term.buffer.active.type === "alternate" ? "a full-screen program" : null;
+                if (!busy) busy = await appCommand("foregroundProgram", this.port).catch(() => null);
+                if (busy) {
+                    new Modal({
+                        type: "info",
+                        title: "Terminal is busy",
+                        message: _escapeHtml(`Can't change directory while ${busy} is running in this terminal.`)
+                    });
+                    return;
+                }
+                this.writelr("cd "+target);
             };
 
             this.clipboard = {
@@ -459,19 +469,55 @@ class Terminal {
                 }
             }, 1000);
 
-            let params = opts.params.length > 0 ? opts.params : (process.platform === "win32" ? [] : ["--login"]);
+            let params = opts.params.length > 0 ? opts.params : Terminal.loginArgs(opts.shell || "bash");
             // node-pty only accepts an array of arguments on Unix
             if (typeof params === "string" && process.platform !== "win32") {
                 params = (params.match(/"[^"]*"|'[^']*'|\S+/g) || []).map(arg => arg.replace(/^(["'])(.*)\1$/, "$2"));
             }
 
-            this.tty = this.Pty.spawn(opts.shell || "bash", params, {
+            this.shell = opts.shell || "bash";
+            const [file, args, env] = Terminal.withoutInheritedFds(this.shell, params, opts.env || process.env);
+            this.startedAt = Date.now();
+            this.tty = this.Pty.spawn(file, args, {
                 name: opts.env.TERM || "xterm-256color",
                 cols: 80,
                 rows: 24,
                 cwd: opts.cwd || process.env.PWD,
-                env: opts.env || process.env
+                env
             });
+
+            // Keep the first output, to explain an early exit
+            this.earlyOutput = "";
+            const earlyListener = this.tty.onData(data => {
+                this.earlyOutput = (this.earlyOutput + data).slice(-2000);
+            });
+            setTimeout(() => earlyListener.dispose(), Terminal.earlyExitMs).unref();
+
+            // Name of the program running in front of the shell, if any
+            this.foregroundProgram = () => {
+                if (process.platform !== "linux" || this._closed) return null;
+                const fs = require("fs"), path = require("path");
+                const shells = /^-?(ba|z|fi|da|k|mk|tc|c|a|ya|rba)?sh$|^-?(nu|elvish|xonsh|ion|pwsh)$/;
+                if (!shells.test(path.basename(this.shell))) return null;
+                try {
+                    const stat = fs.readFileSync(`/proc/${this.tty.pid}/stat`, "utf-8");
+                    const group = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]);
+                    if (!(group > 0) || group === this.tty.pid) return null;
+                    const name = fs.readFileSync(`/proc/${group}/comm`, "utf-8").trim();
+                    // A nested shell can take the command
+                    return shells.test(name) ? null : name;
+                } catch (e) {
+                    return null;
+                }
+            };
+
+            // Flow control: stop reading from the shell while too much output is waiting to be drawn
+            let pending = 0, flowPaused = false;
+            const resumeFlow = () => {
+                if (!flowPaused) return;
+                flowPaused = false;
+                this.tty.resume();
+            };
 
             this.tty.onExit(({exitCode: code, signal}) => {
                 this._closed = true;
@@ -502,6 +548,10 @@ class Terminal {
                             this.renderer.send("terminal_channel-"+this.port, "Fallback cwd", opts.cwd || process.env.PWD);
                         }
                         break;
+                    case "Ack":
+                        pending = Math.max(0, pending - (Number(args[1]) || 0));
+                        if (pending < Terminal.flowLow) resumeFlow();
+                        break;
                     case "Resize":
                         let cols = args[1];
                         let rows = args[2];
@@ -518,17 +568,28 @@ class Terminal {
             });
             this.wss.on("connection", ws => {
                 this.onopened(this.tty.pid);
+                pending = 0;
                 ws.on("error", () => {});
                 ws.on("close", (code, reason) => {
                     dataListener.dispose();
+                    pending = 0;
+                    resumeFlow();
                     this.ondisconnected(code, reason);
                 });
-                ws.on("message", msg => {
-                    if (!this._closed) this.tty.write(msg.toString());
+                ws.on("message", (msg, isBinary) => {
+                    if (this._closed) return;
+                    // Ignore automatic replies to terminal queries, which start with Escape
+                    if (msg[0] !== 0x1b) this.hadInput = true;
+                    this.tty.write(isBinary ? msg : msg.toString());
                 });
                 let dataListener = this.tty.onData(data => {
                     this._nextTickUpdateTtyCWD = true;
                     this._nextTickUpdateProcess = true;
+                    pending += data.length;
+                    if (!flowPaused && pending > Terminal.flowHigh) {
+                        flowPaused = true;
+                        this.tty.pause();
+                    }
                     try {
                         ws.send(data);
                     } catch (e) {
@@ -546,6 +607,7 @@ class Terminal {
 
             this.close = () => {
                 clearInterval(this._tick);
+                resumeFlow();
                 if (!this._closed) this.tty.kill();
                 this._closed = true;
             };
@@ -554,6 +616,40 @@ class Terminal {
         }
     }
 }
+
+Terminal.ackEvery = 5000;
+Terminal.flowHigh = 200000;
+Terminal.flowLow = 20000;
+Terminal.earlyExitMs = 3000;
+
+// Arguments that start a shell as a login shell
+Terminal.loginArgs = shell => {
+    if (process.platform === "win32") return [];
+    const name = require("path").basename(shell);
+    if (["bash", "rbash", "zsh", "fish"].includes(name)) return ["--login"];
+    if (["sh", "dash", "ash", "ksh", "mksh", "csh", "tcsh", "yash", "nu"].includes(name)) return ["-l"];
+    return [];
+};
+
+// node-pty passes on every descriptor Electron left open. On Linux, close them in a
+// short-lived bash that then replaces itself with the real shell, keeping the same PID.
+Terminal.withoutInheritedFds = (shell, args, env) => {
+    if (process.platform !== "linux" || !Array.isArray(args)) return [shell, args, env];
+    const fs = require("fs");
+    const wrapper = ["/bin/bash", "/usr/bin/bash"].find(p => fs.existsSync(p));
+    if (!wrapper || !fs.existsSync("/proc/self/fd")) return [shell, args, env];
+    try { fs.accessSync(shell, fs.constants.X_OK); } catch (e) { return [shell, args, env]; }
+
+    const wrapped = Object.assign({}, env);
+    let script = 'for f in /proc/$$/fd/*; do n=${f##*/}; [ "$n" -gt 2 ] && eval "exec $n>&-"; done; ';
+    if (wrapped.BASH_ENV !== undefined) {
+        wrapped.EDEX_BASH_ENV = wrapped.BASH_ENV;
+        delete wrapped.BASH_ENV;
+        script += 'export BASH_ENV="$EDEX_BASH_ENV"; unset EDEX_BASH_ENV; ';
+    }
+    script += 'exec "$@"';
+    return [wrapper, ["--norc", "--noprofile", "-c", script, "bash", shell, ...args], wrapped];
+};
 
 Terminal.zoom = 0;
 Terminal.paused = false;

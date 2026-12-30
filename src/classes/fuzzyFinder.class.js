@@ -126,7 +126,7 @@ class FuzzyFinder {
         }
 
         let filePath = path.resolve(window.fsDisp.dirpath, file.name);
-        let quoted = filePath.includes("'") ? window.fsDisp.quote(filePath) : `'${filePath}'`;
+        let quoted = /['\x00-\x1f\x7f-\x9f]/.test(filePath) ? window.fsDisp.quote(filePath) : `'${filePath}'`;
 
           window.term[window.currentTerm].write(quoted);
           this.disp.close();

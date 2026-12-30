@@ -92,7 +92,9 @@ class Sysinfo {
         }
         document.querySelector("#mod_sysinfo > div:first-child > h2").innerHTML = month+" "+time.getDate();
 
-        let timeToNewDay = ((23 - time.getHours()) * 3600000) + ((59 - time.getMinutes()) * 60000);
+        const nextDay = new Date(time.getFullYear(), time.getMonth(), time.getDate() + 1);
+        // Check at least hourly so the date also catches up after suspend
+        let timeToNewDay = Math.min(3600000, Math.max(1000, nextDay - time + 500));
         setTimeout(() => {
             this.updateDate();
         }, timeToNewDay);

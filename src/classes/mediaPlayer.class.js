@@ -160,20 +160,36 @@ class MediaPlayer {
         });
         if (fullscreen) fullscreen.addEventListener("click", () => { this.handleFullscreen() });
 
+        // Listeners on the document go away with the player
+        const listeners = new AbortController();
+        new MutationObserver((records, observer) => {
+            if (media.isConnected) return;
+            observer.disconnect();
+            listeners.abort();
+            clearTimeout(fullscreenTimeout);
+        }).observe(document.body, {childList: true});
+
         document.addEventListener("fullscreenchange", () => {
             this.setFullscreenData(!!(document.fullscreenElement));
-        });
+            // Also covers leaving fullscreen with Escape
+            if (!document.fullscreenElement) {
+                mediaContainer.removeEventListener('mousemove', this.handleFullscreenControls);
+                fullscreenVisible = true;
+                clearTimeout(fullscreenTimeout);
+                this.fullscreenVisible();
+            }
+        }, {signal: listeners.signal});
         document.addEventListener("mouseup", (e) => {
             if (volumeDrag) {
                 volumeDrag = false;
                 this.updateVolume(e.pageX);
             }
-        });
+        }, {signal: listeners.signal});
         document.addEventListener("mousemove", (e) => {
             if (volumeDrag) {
                 this.updateVolume(e.pageX);
             }
-        });
+        }, {signal: listeners.signal});
     }
 }
 

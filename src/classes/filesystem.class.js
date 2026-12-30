@@ -235,6 +235,8 @@ class FilesystemDisplay {
                         if (fstat.isSymbolicLink()) {
                             e.category = "symlink";
                             e.type = "symlink";
+                            const target = await this._asyncFSwrapper.stat(e.path).catch(() => null);
+                            e.linksToDir = !!target && target.isDirectory();
                         }
 
                         if (fstat.isFile()) {
@@ -483,6 +485,13 @@ class FilesystemDisplay {
         // Quotes a path for the shell, keeping the familiar double quotes when they are safe
         this.quote = p => {
             if (process.platform === "win32") return `"${p}"`;
+            // Control characters would act as keystrokes in the terminal, so spell them out
+            if (/[\x00-\x1f\x7f-\x9f]/.test(p)) {
+                return "$'" + p.replace(/[\\'\x00-\x1f\x7f-\x9f]/g, c => {
+                    if (c === "\\" || c === "'") return "\\"+c;
+                    return Array.from(Buffer.from(c), b => "\\x"+b.toString(16).padStart(2, "0")).join("");
+                }) + "'";
+            }
             if (!/["$`\\!]/.test(p)) return `"${p}"`;
             return "'" + p.replace(/'/g, "'\\''") + "'";
         };
@@ -499,7 +508,7 @@ class FilesystemDisplay {
             if (block.type === "showDisks") return this.readDevices();
             if (block.type === "up") {
                 if (this._noTracking) return this.readFS(block.path || path.resolve(this.dirpath, ".."));
-                return term.writelr("cd "+(block.path ? this.quote(block.path) : ".."));
+                return term.changeDir(block.path ? this.quote(block.path) : "..");
             }
             if (keys.isCtrlOn == "true") {
                 appCommand("openPath", block.path);
@@ -507,16 +516,18 @@ class FilesystemDisplay {
             }
             if (keys.isShiftOn == "true") return term.write(this.quote(block.path));
 
-            switch (block.type) {
+            switch (block.linksToDir ? "dir" : block.type) {
                 case "dir":
                 case "edex-themesDir":
                 case "edex-kblayoutsDir":
-                    return this._noTracking ? this.readFS(block.path) : term.writelr("cd "+this.quote(block.name));
+                    if (this._noTracking) return this.readFS(block.path);
+                    return term.changeDir(this.quote(block.name.startsWith("-") ? "./"+block.name : block.name));
                 case "disk":
                 case "rom":
                 case "usb":
                     if (this._noTracking) return this.readFS(block.path);
-                    return term.writelr(process.platform === "win32" ? block.path.replace(/\\/g, '') : "cd "+this.quote(block.path));
+                    if (process.platform === "win32") return term.writelr(block.path.replace(/\\/g, ''));
+                    return term.changeDir(this.quote(block.path));
                 case "file": return this.openFile(index);
                 case "video":
                 case "audio":
@@ -645,57 +656,100 @@ class FilesystemDisplay {
                             html: html
                         }
                     );
-                    new DocReader(
+                    const reader = new DocReader(
                         {
                             modalId: newModal.id,
                             path: block.path
                         }
                     );
+                    newModal.onclose = () => reader.destroy();
                     break;
                 default:
-                    if (mime.charset(filetype) === "UTF-8") {
-                        const filePath = block.path;
-                        fs.readFile(filePath, 'utf-8', (err, data) => {
-                            if (err) {
-                                new Modal({
-                                    type: "info",
-                                    title: "Failed to load file: " + _escapeHtml(filePath),
-                                    message: _escapeHtml(err.message)
-                                });
-                                console.log(err);
-                                return;
-                            }
-                            // Textareas normalize line endings, so restore them on save
-                            const crlf = data.includes("\r\n") && !/(^|[^\r])\n/.test(data);
-                            let editor, status;
-                            window.keyboard.detach();
-                            const modal = new Modal(
-                                {
-                                    type: "custom",
-                                    title: _escapeHtml(name),
-                                    html: `<textarea class="fileEdit" rows="40" cols="150" spellcheck="false"></textarea><p class="fedit-status"></p>`,
-                                    buttons: [
-                                        {label:"Save to Disk", action: () => {
-                                            const content = crlf ? editor.value.replace(/\n/g, "\r\n") : editor.value;
-                                            fs.writeFile(filePath, content, "utf-8", err => {
-                                                const note = document.createElement("i");
-                                                note.textContent = err ? `Could not save file: ${err.message}` : "File saved.";
-                                                status.replaceChildren(note);
-                                            });
-                                        }}
-                                    ]
-                                }, () => {
-                                    window.keyboard.attach();
-                                    window.term[window.currentTerm].term.focus();
-                                }
-                            );
-                            const root = document.getElementById("modal_"+modal.id);
-                            editor = root.querySelector("textarea.fileEdit");
-                            status = root.querySelector("p.fedit-status");
-                            editor.value = data;
-                        });
-                   break;
+                    return this.openText(block, mime.charset(filetype) === "UTF-8", filetype);
+            }
+        };
+
+        this.openText = async (block, knownText, filetype) => {
+            const filePath = block.path;
+            const insertPath = () => window.term[window.currentTerm].write(this.quote(filePath));
+            const maxSize = 1024 * 1024;
+            const notify = (title, message) => new Modal({type: "info", title, message: _escapeHtml(message)});
+            const isBinary = buf => buf.subarray(0, 8192).includes(0);
+
+            // Many source and config files have no text MIME type, so look at their content
+            const maybeText = knownText || !filetype || /^text\/|[+\/.-](xml|json|sh|perl|php|toml|sql|node|subrip|tex|dart|latex|shellscript|tcl|awk|csh|httpd-php)$|^application\/(x-)?(yaml|ndjson|javascript|ecmascript|x-msdownload|x-wine-extension-ini|graphql|x-httpd-php.*)$/.test(filetype) || /\.(ts|mts|cts)$/i.test(block.name);
+            if (!maybeText) return insertPath();
+
+            let buf;
+            try {
+                const handle = await fs.promises.open(filePath, "r");
+                try {
+                    const {size} = await handle.stat();
+                    const head = Buffer.alloc(Math.min(size, maxSize + 1));
+                    const {bytesRead} = await handle.read(head, 0, head.length, 0);
+                    buf = head.subarray(0, bytesRead);
+                } finally {
+                    await handle.close();
                 }
+            } catch (err) {
+                if (!knownText) return insertPath();
+                console.log(err);
+                return notify("Failed to load file: " + _escapeHtml(filePath), err.message);
+            }
+            if (!knownText && isBinary(buf)) return insertPath();
+
+            let data, readOnly = "";
+            const tooLarge = buf.length > maxSize;
+            if (tooLarge) {
+                buf = buf.subarray(0, maxSize);
+                readOnly = "Read-only: showing the first 1 MB of this file.";
+            }
+            const hasBom = buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF;
+            try {
+                data = new TextDecoder("utf-8", {fatal: true}).decode(buf, {stream: tooLarge});
+            } catch (err) {
+                if (!knownText && !filetype) {
+                    // Tolerate other encodings only for files that clearly look like text
+                    const sample = buf.subarray(0, 8192);
+                    if (sample.some(b => b < 32 && ![9, 10, 12, 13, 27].includes(b))) return insertPath();
+                }
+                data = new TextDecoder("windows-1252").decode(buf);
+                readOnly = (readOnly ? readOnly+" " : "Read-only: ") + "This file is not valid UTF-8, so saving it could damage its contents.";
+            }
+
+            // Textareas normalize line endings, so restore them on save
+            const crlf = data.includes("\r\n") && !/(^|[^\r])\n/.test(data);
+            let editor, status;
+            window.keyboard.detach();
+            const modal = new Modal(
+                {
+                    type: "custom",
+                    title: _escapeHtml(block.name),
+                    html: `<textarea class="fileEdit" rows="40" cols="150" spellcheck="false"></textarea><p class="fedit-status"></p>`,
+                    buttons: readOnly ? [] : [
+                        {label:"Save to Disk", action: () => {
+                            const content = (hasBom ? "\uFEFF" : "") + (crlf ? editor.value.replace(/\n/g, "\r\n") : editor.value);
+                            fs.writeFile(filePath, content, "utf-8", err => {
+                                const note = document.createElement("i");
+                                note.textContent = err ? `Could not save file: ${err.message}` : "File saved.";
+                                status.replaceChildren(note);
+                            });
+                        }}
+                    ]
+                }, () => {
+                    window.keyboard.attach();
+                    window.term[window.currentTerm].term.focus();
+                }
+            );
+            const root = document.getElementById("modal_"+modal.id);
+            editor = root.querySelector("textarea.fileEdit");
+            status = root.querySelector("p.fedit-status");
+            editor.value = data;
+            if (readOnly) {
+                editor.readOnly = true;
+                const note = document.createElement("i");
+                note.textContent = readOnly;
+                status.replaceChildren(note);
             }
         };
 

@@ -82,22 +82,21 @@ class Netstat {
                 }
             } else {
                 // Find the first external, IPv4 connected networkInterface that has a MAC address set
-
-                while (net.operstate !== "up" || net.internal === true || net.ip4 === "" || net.mac === "") {
-                    netID++;
-                    if (data[netID]) {
-                        net = data[netID];
-                    } else {
-                        // No external connection!
-                        this.iface = null;
-                        document.getElementById("mod_netstat_iname").innerText = "Interface: (offline)";
-
-                        this.offline = true;
-                        document.querySelector("#mod_netstat_innercontainer > div:first-child > h2").innerHTML = "OFFLINE";
-                        document.querySelector("#mod_netstat_innercontainer > div:nth-child(2) > h2").innerHTML = "--.--.--.--";
-                        document.querySelector("#mod_netstat_innercontainer > div:nth-child(3) > h2").innerHTML = "--ms";
-                        break;
-                    }
+                const connected = n => n.internal !== true && n.ip4 !== "";
+                let found = data.find(n => connected(n) && n.operstate === "up" && n.mac !== "");
+                // Tunnels such as WireGuard have no MAC address and often an unknown link state
+                if (!found) found = data.find(n => connected(n) && (n.operstate === "up" || n.operstate === "unknown") && !/^(docker|br-|veth|virbr|lxc|lxd|cni|flannel|podman)/.test(n.iface));
+                if (found) {
+                    net = found;
+                } else {
+                    // No external connection!
+                    this.iface = null;
+                    document.getElementById("mod_netstat_iname").innerText = "Interface: (offline)";
+                    this.offline = true;
+                    document.querySelector("#mod_netstat_innercontainer > div:first-child > h2").innerHTML = "OFFLINE";
+                    document.querySelector("#mod_netstat_innercontainer > div:nth-child(2) > h2").innerHTML = "--.--.--.--";
+                    document.querySelector("#mod_netstat_innercontainer > div:nth-child(3) > h2").innerHTML = "--ms";
+                    return false;
                 }
             }
 
